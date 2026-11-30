@@ -215,6 +215,7 @@ const isoToDMY = iso => { const [y, m, d] = iso.split('-'); return `${d}.${m}.${
 const EMPTY_EXPENSE = { project: '', amount: '', what: '', expense_type: '', comment: '', who: '', date: todayISO() };
 const EMPTY_INCOME  = { project: '', amount: '', what: '', comment: '', date: todayISO() };
 const BANK_EXPENSE = 'Трата со счета ФоШу';
+const CUSTOM_PERSON = '__custom_person__';
 const SUMMARIES = [['balance', 'Копилка'], ['chart', 'Статистика'], ['reimbursements', 'К возврату']];
 
 export default function FinanceView({ username, isAdmin, active = true, dataVersion = 0 }) {
@@ -225,6 +226,8 @@ export default function FinanceView({ username, isAdmin, active = true, dataVers
   const [meta, setMeta] = useState({ projects: [], expense_types: [], actors: [] });
   const [modal, setModal] = useState(null); // 'expense' | 'income' | null
   const [form, setForm] = useState({});
+  const [customPerson, setCustomPerson] = useState(false);
+  const [customName, setCustomName] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
@@ -331,6 +334,8 @@ export default function FinanceView({ username, isAdmin, active = true, dataVers
   const openExpense = () => {
     const version = ++formVersion.current;
     setForm({ ...EMPTY_EXPENSE, date: todayISO() });
+    setCustomPerson(false);
+    setCustomName('');
     setModal('expense');
     setError(null);
     if (username) {
@@ -355,6 +360,10 @@ export default function FinanceView({ username, isAdmin, active = true, dataVers
       setError('Укажите тип траты');
       return;
     }
+    if (modal === 'expense' && form.expense_type !== BANK_EXPENSE && customPerson && !customName.trim()) {
+      setError('Введите имя');
+      return;
+    }
     try {
       savingRef.current = true;
       setSaving(true);
@@ -362,7 +371,7 @@ export default function FinanceView({ username, isAdmin, active = true, dataVers
       const payload = { ...form, date: isoToDMY(form.date) };
       if (modal === 'expense') {
         await client.post('/api/finance/expense', {
-          ...payload, who: form.expense_type === BANK_EXPENSE ? 'Копилка' : form.who, username,
+          ...payload, who: form.expense_type === BANK_EXPENSE ? 'Копилка' : customPerson ? customName.trim() : form.who, username,
         });
       } else {
         await client.post('/api/finance/income', payload);
@@ -556,12 +565,25 @@ export default function FinanceView({ username, isAdmin, active = true, dataVers
                     {form.expense_type === BANK_EXPENSE ? (
                       <input id="expense-who" className="form-input" value="Копилка" readOnly />
                     ) : (
-                      <select id="expense-who" className="form-input" value={form.who} onChange={e => set('who', e.target.value)}
-                        required={['Личные траты', 'Возврат'].includes(form.expense_type)}>
-                        <option value="">— выберите —</option>
-                        {form.who && !meta.actors.includes(form.who) && <option value={form.who}>{form.who}</option>}
-                        {meta.actors.map(a => <option key={a} value={a}>{a}</option>)}
-                      </select>
+                      <>
+                        <select id="expense-who" className="form-input" value={customPerson ? CUSTOM_PERSON : form.who}
+                          onChange={e => {
+                            setCustomPerson(e.target.value === CUSTOM_PERSON);
+                            if (e.target.value !== CUSTOM_PERSON) set('who', e.target.value);
+                          }} required={['Личные траты', 'Возврат'].includes(form.expense_type)}>
+                          <option value="">— выберите —</option>
+                          {form.who && !meta.actors.includes(form.who) && <option value={form.who}>{form.who}</option>}
+                          {meta.actors.map(a => <option key={a} value={a}>{a}</option>)}
+                          <option value={CUSTOM_PERSON}>Другое имя…</option>
+                        </select>
+                        {customPerson && (
+                          <div style={{ marginTop: 8 }}>
+                            <label className="form-label" htmlFor="expense-custom-name">Имя *</label>
+                            <input id="expense-custom-name" className="form-input" value={customName}
+                              onChange={e => setCustomName(e.target.value)} placeholder="Введите имя" required />
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                   <div className="form-group">

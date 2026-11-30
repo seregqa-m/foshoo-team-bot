@@ -154,6 +154,78 @@ test('late identity lookup does not replace a chosen payer or the bank label', a
   expect(container.querySelector('#expense-who').value).toBe('Анна Иванова');
 });
 
+const chooseCustomPerson = () => {
+  const option = [...container.querySelectorAll('#expense-who option')].find(o => o.textContent === 'Другое имя…');
+  change('#expense-who', option.value);
+};
+
+test('payer defaults to the roster and a custom donor is submitted and shown in history', async () => {
+  await act(async () => root.render(<FinanceView username="actor" />));
+  await act(async () => button('− Расход').click());
+  expect(container.querySelector('#expense-who').tagName).toBe('SELECT');
+  expect(container.querySelector('#expense-who').value).toBe('Дарья Шарыгина');
+  expect(container.querySelector('#expense-custom-name')).toBeNull();
+  change('#expense-type', 'Пожертвование');
+  chooseCustomPerson();
+  change('#expense-custom-name', '  Зритель Алексей  ');
+  change('form select', 'Театр');
+  change('input[type="number"]', '500');
+  change('input[placeholder="клининг"]', 'Пожертвование после спектакля');
+  client.post.mockImplementation((url, payload) => {
+    responses['/api/finance/transactions'] = { transactions: [{ ...payload, id: 2, type: 'expense' }] };
+    return Promise.resolve({ data: {} });
+  });
+  await act(async () => Simulate.submit(container.querySelector('form')));
+  expect(client.post).toHaveBeenCalledWith('/api/finance/expense', expect.objectContaining({
+    who: 'Зритель Алексей', expense_type: 'Пожертвование',
+  }));
+  expect(container.textContent).toContain('Зритель Алексей');
+  await act(async () => button('− Расход').click());
+  expect(container.querySelector('#expense-who').value).toBe('Дарья Шарыгина');
+  expect(container.querySelector('#expense-custom-name')).toBeNull();
+});
+
+test('custom name survives type switches and late identity lookup; roster choice takes precedence', async () => {
+  let resolveIdentity;
+  client.get.mockImplementation(url => url.endsWith('/whoami')
+    ? new Promise(resolve => { resolveIdentity = resolve; }) : Promise.resolve({ data: responses[url] }));
+  await act(async () => root.render(<FinanceView username="actor" />));
+  await act(async () => button('− Расход').click());
+  chooseCustomPerson();
+  change('#expense-custom-name', 'Зритель Алексей');
+  await act(async () => resolveIdentity({ data: { name: 'Дарья Шарыгина' } }));
+  expect(container.querySelector('#expense-custom-name').value).toBe('Зритель Алексей');
+  change('#expense-type', 'Трата со счета ФоШу');
+  expect(container.querySelector('#expense-who').value).toBe('Копилка');
+  expect(container.querySelector('#expense-custom-name')).toBeNull();
+  change('#expense-type', 'Возврат');
+  expect(container.querySelector('#expense-custom-name').value).toBe('Зритель Алексей');
+  change('#expense-who', 'Анна Иванова');
+  expect(container.querySelector('#expense-custom-name')).toBeNull();
+  change('form select', 'Театр');
+  change('input[type="number"]', '500');
+  change('input[placeholder="клининг"]', 'Реквизит');
+  await act(async () => Simulate.submit(container.querySelector('form')));
+  expect(client.post).toHaveBeenCalledWith('/api/finance/expense', expect.objectContaining({ who: 'Анна Иванова' }));
+});
+
+test('blank custom donor cannot silently fall back to the current user', async () => {
+  await act(async () => root.render(<FinanceView username="actor" />));
+  await act(async () => button('− Расход').click());
+  change('#expense-type', 'Пожертвование');
+  chooseCustomPerson();
+  change('#expense-custom-name', '   ');
+  change('form select', 'Театр');
+  change('input[type="number"]', '500');
+  change('input[placeholder="клининг"]', 'Пожертвование');
+  await act(async () => Simulate.submit(container.querySelector('form')));
+  expect(client.post).not.toHaveBeenCalled();
+  expect(container.textContent).toContain('Введите имя');
+  change('#expense-type', 'Трата со счета ФоШу');
+  await act(async () => Simulate.submit(container.querySelector('form')));
+  expect(client.post).toHaveBeenCalledWith('/api/finance/expense', expect.objectContaining({ who: 'Копилка' }));
+});
+
 test('empty debts are distinguished from a failed request', async () => {
   responses['/api/finance/reimbursements'] = { total: 0, people: [], unassigned: { personal: 0, returned: 0 } };
   await act(async () => root.render(<FinanceView username="actor" isAdmin />));

@@ -218,6 +218,19 @@ class FinanceReimbursementTests(unittest.TestCase):
         self.assertEqual(self.db.query(ExpenseLog).one().who, "Копилка")
         self.assertEqual(finance.get_reimbursements(self.db)["total"], 0)
 
+    def test_custom_donor_is_saved_in_sheets_and_history_without_resolving_actor(self):
+        client = MagicMock()
+        with patch("finance_router._get_client", return_value=client), \
+             patch("finance_router._resolve_name") as resolve:
+            finance.add_expense(finance.ExpenseRequest(
+                project="Театр", amount="500", what="Пожертвование после спектакля",
+                expense_type="Пожертвование", who="  Зритель Алексей  ", username="actor"), self.db)
+        resolve.assert_not_called()
+        self.assertEqual(client.add_expense.call_args.args[2], "Зритель Алексей")
+        self.assertEqual(self.db.query(ExpenseLog).one().who, "Зритель Алексей")
+        self.assertEqual(finance.get_transactions(db=self.db)["transactions"][0]["who"], "Зритель Алексей")
+        self.assertEqual(finance.get_reimbursements(self.db)["total"], 0)
+
     def test_named_add_refund_and_delete_refresh_outstanding_debt(self):
         client = MagicMock()
         with patch("finance_router._get_client", return_value=client):
