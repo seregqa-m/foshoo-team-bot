@@ -247,17 +247,17 @@ test('unassigned rows are visible and mark the total as provisional', async () =
   expect(container.textContent).toContain('Возвраты без получателя не вычтены');
 });
 
-test('unapplied returns are visible with history even when there is no outstanding debt', async () => {
+test('historical unapplied returns do not show a warning or suppress the settled state', async () => {
   responses['/api/finance/reimbursements'] = {
     total: 0, people: [], unassigned: { personal: 0, returned: 0 },
     unapplied_returns: [{ who: 'Анна Иванова', amount: 13700 }],
   };
   await act(async () => root.render(<FinanceView username="actor" />));
   await act(async () => button('К возврату').click());
-  expect(container.textContent).toContain('Эти суммы не вычитаются из последующих трат');
-  expect(container.textContent).not.toContain('Все личные траты компенсированы');
-  await act(async () => button('Анна Иванова').click());
-  expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('Есть возвраты, которые не удалось зачесть');
+  expect(container.textContent).not.toContain('Эти суммы не вычитаются из последующих трат');
+  expect(container.textContent).not.toContain((13700).toLocaleString('ru-RU') + ' ₽');
+  expect(container.textContent).toContain('Все личные траты компенсированы');
 });
 
 test('history loads successive pages and ends only after the last one', async () => {

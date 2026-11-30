@@ -113,16 +113,9 @@ export default function ReimbursementSummary({ data, loading }) {
           <p className="reimbursement-note reimbursement-center">
             Возврат погашает сначала самые ранние траты, затем более поздние — не позже даты возврата.
             {data.recent && <> Последние 30 дней: {dateLabel(data.recent.from_date)}–{dateLabel(data.recent.to_date)}.</>}
-            {' '}В колонке «30 дней» — непогашенные траты за этот период. Избыток возврата не уменьшает будущие траты.
+            {' '}В колонке «30 дней» — непогашенные траты за этот период.
             {' '}В пределах одного дня траты учитываются перед возвратами.
           </p>
-          {data.unapplied_returns?.length > 0 && <div role="status" className="alert alert-error">
-            Есть возвраты, которые не удалось зачесть в предшествующие траты. Проверьте полноту истории и даты:
-            <ul>{data.unapplied_returns.map(row => <li key={nameKey(row.who)}>
-              <button onClick={() => setPerson(row.who)}>{row.who}</button>: {money(row.amount)}.
-            </li>)}</ul>
-            Эти суммы не вычитаются из последующих трат.
-          </div>}
           {!!(data.undated?.personal || data.undated?.returned) && <div role="status" className="alert alert-error">
             Есть операции без корректной даты. Личные траты {money(data.undated.personal)} оставлены к возврату;
             {' '}возвраты {money(data.undated.returned)} не зачтены. Уточните даты в таблице.
@@ -153,7 +146,7 @@ export default function ReimbursementSummary({ data, loading }) {
             </>
           )}
           {data.unassigned.personal > 0 && <div>Без имени: {money(data.unassigned.personal)}</div>}
-          {data.total === 0 && data.unassigned.returned === 0 && !data.unapplied_returns?.length && !data.invalid_amounts && (
+          {data.total === 0 && data.unassigned.returned === 0 && !data.invalid_amounts && (
             <div className="reimbursement-note reimbursement-center">Все личные траты компенсированы</div>
           )}
         </>
