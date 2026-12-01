@@ -96,10 +96,19 @@ def run_migrations():
             "ALTER TABLE calendar_events ADD COLUMN recurring_event_id TEXT",
             "ALTER TABLE attendance_voters ADD COLUMN legacy_access BOOLEAN",
             "ALTER TABLE moderation_comments ADD COLUMN sender_chat_id BIGINT",
+            "ALTER TABLE theater_shows ADD COLUMN calendar_only BOOLEAN NOT NULL DEFAULT 0",
         ]:
             table, column = stmt.split()[2], stmt.split()[5]
             if column not in {c["name"] for c in inspect(conn).get_columns(table)}:
                 conn.execute(text(stmt))
+                if table == 'theater_shows' and column == 'calendar_only':
+                    # One-time registration requested for the existing deployment.
+                    # Never repurpose an existing identity/alias or recreate a renamed project.
+                    conn.execute(text('''INSERT INTO theater_shows
+                        (name, normalized_name, revision, calendar_only)
+                        SELECT 'Вдовы', 'вдовы', 0, 1
+                        WHERE NOT EXISTS (SELECT 1 FROM theater_shows WHERE normalized_name='вдовы')
+                          AND NOT EXISTS (SELECT 1 FROM theater_show_aliases WHERE normalized_name='вдовы')'''))
         # Snapshot legacy destinations/dates once; future event moves must not move votes.
         from config import GROUP_CHAT_ID
         if GROUP_CHAT_ID:
@@ -169,7 +178,7 @@ def _ensure_schedule_columns(db) -> None:
         from modules.theater.routing import show_aliases
 
         sc = SheetsClient(GOOGLE_CALENDAR_JSON, GOOGLE_SHEETS_ID)
-        show_names_lower = {s.lower() for s in (sc.get_show_names() or [])}
+        show_names_lower = {s.lower(): None for s in (sc.get_show_names() or [])}
         show_names_lower.update(show_aliases(db))
 
         matched_events = [
@@ -315,16 +324,18 @@ async def _auto_create_polls():
     from config import ADMIN_ID
     from modules.calendar.models import CalendarEvent
     from modules.polling.delivery import publish_event
+    from modules.theater.routing import show_aliases
     with SessionLocal() as db:
         settings = _poll_settings(db)
         if not settings:
             return
         now = local_now().date()
         target = now + timedelta(days=settings.reminder_days_before)
+        aliases = show_aliases(db)
         for event in db.query(CalendarEvent).filter_by(is_cancelled=False).all():
             if not now <= event.start_time.date() <= target:
                 continue
-            if not is_rehearsal(event.title):
+            if not is_rehearsal(event.title, aliases):
                 continue
             try:
                 await publish_event(db, bot, event, ADMIN_ID, automatic=True)
@@ -338,7 +349,7 @@ async def _send_poll_reminders():
     from modules.calendar.models import CalendarEvent
     from modules.polling.models import Poll
     from modules.polling.delivery import publish_event
-    from modules.theater.routing import event_destination, poll_link
+    from modules.theater.routing import event_destination, poll_link, show_aliases
     from modules.attendance.roster import missing_members, mention_messages
     from modules.attendance.registration import sync_voter_registrations
     with SessionLocal() as db:
@@ -347,10 +358,11 @@ async def _send_poll_reminders():
             return
         target = (local_now() + timedelta(days=1)).date()
         recipients = {}
+        aliases = show_aliases(db)
         for event in db.query(CalendarEvent).filter_by(is_cancelled=False).all():
             if event.start_time.date() != target:
                 continue
-            if not is_rehearsal(event.title):
+            if not is_rehearsal(event.title, aliases):
                 continue
             try:
                 show = event_destination(db, event)

@@ -15,6 +15,7 @@ from modules.calendar.google_client import GoogleCalendarClient
 from modules.calendar.services import CalendarService
 from modules.calendar.models import CalendarEvent
 from modules.calendar.classification import classify_event
+from modules.theater.routing import show_aliases
 from .models import RepertoireAffiche, RepertoirePublication
 from .repertoire import RepertoireProblem, digest
 from .repertoire_source import get_rules
@@ -88,11 +89,12 @@ def preview_publication(req: LockRequest, request: Request, db: Session = Depend
         if variant is None:
             raise HTTPException(409, 'Вариант устарел. Обновите афишу.')
         actions = []
+        aliases = show_aliases(db)
         for entry in variant['entries']:
             if entry['fixed']:
                 continue
             targets = [e for e in events if as_local(CalendarService._parse_dt(e['start'])).date().isoformat() == entry['date']
-                       and classify_event(e.get('summary', ''))['event_type'] == 'rehearsal']
+                       and classify_event(e.get('summary', ''), aliases)['event_type'] == 'rehearsal']
             if any((CalendarService._parse_dt(e['end']) - timedelta(microseconds=1)).date().isoformat() != entry['date'] for e in targets):
                 raise HTTPException(409, f'{entry["date"]}: репетиция длится несколько дней. Сначала разделите её в календаре, чтобы не изменить другие даты.')
             actions.append({'date': entry['date'], 'key': entry['key'], 'title': entry['name'] + ' [Спект]',

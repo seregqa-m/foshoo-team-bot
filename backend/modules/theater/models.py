@@ -1,6 +1,6 @@
 """Shared show catalog and explicitly configured Telegram destinations."""
 from datetime import datetime
-from sqlalchemy import BigInteger, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Integer, String, Text
 from core.database import Base
 
 
@@ -18,6 +18,7 @@ class TheaterShow(Base):
     normalized_name = Column(String, nullable=False, unique=True)
     telegram_chat_id = Column(BigInteger, ForeignKey('theater_chats.telegram_chat_id'), nullable=True)
     revision = Column(Integer, nullable=False, default=0)
+    calendar_only = Column(Boolean, nullable=False, default=False, server_default='0')
 
 
 class TheaterShowAlias(Base):

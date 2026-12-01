@@ -16,7 +16,7 @@ from sheets_client import SheetsClient
 from modules.calendar.google_client import GoogleCalendarClient
 from modules.calendar.models import CalendarEvent
 from modules.attendance.services import planning_answers, answer_lock
-from modules.theater.routing import show_aliases
+from modules.theater.routing import show_aliases, exclude_calendar_projects
 from modules.theater.services import normalize_name
 from .models import PlanningAssignment
 from .services import build_plan, assignment_updates
@@ -44,7 +44,7 @@ def read_plan(client, month, db):
         source = client.get_planning_data()
         aliases = show_aliases(db)
         if aliases:
-            source['catalog'] = sorted({show.name for show in aliases.values()})
+            exclude_calendar_projects(source, aliases)
             for row in source['casts'][1:]:
                 if row and normalize_name(row[0]) in aliases:
                     row[0] = aliases[normalize_name(row[0])].name

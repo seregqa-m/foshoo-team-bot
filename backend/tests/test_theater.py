@@ -92,6 +92,18 @@ class TheaterTests(unittest.TestCase):
         self.assertEqual(self.post('/shows', {'name': '   '}).status_code, 422)
         self.assertEqual([s['name'] for s in self.catalog()['shows']], ['Урод'])
 
+    def test_calendar_project_api_registers_without_roles_and_rejects_chat_binding(self):
+        response = self.post('/shows', {'name': 'Вдовы', 'calendar_only': True})
+        self.assertEqual(response.status_code, 200)
+        project = self.catalog()['shows'][0]
+        self.assertTrue(project['calendar_only'])
+        self.assertIsNone(project['telegram_chat_id'])
+        self.assertEqual(self.save(project, -1001).status_code, 422)
+        renamed = self.save(project, None, 'Вдовы — проект')
+        self.assertEqual(renamed.status_code, 200)
+        self.assertTrue(renamed.json()['calendar_only'])
+        self.assertEqual(self.post('/shows', {'name': 'Другой', 'calendar_only': 'yes'}).status_code, 422)
+
     def test_import_is_repeatable_and_preserves_routes(self):
         self.post('/shows', {'name': 'Урод'})
         self.assertEqual(self.post('/chats', {'telegram_chat_id': -1001}).status_code, 200)

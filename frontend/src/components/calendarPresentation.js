@@ -3,7 +3,7 @@ export const OTHER_COLOR = '#B5BDC9';
 
 export function getEventGroup(event) {
   if (event.event_type === 'performance') return 'shows';
-  if (event.event_type === 'rehearsal' && event.show_id) return `show:${event.show_id}`;
+  if (['rehearsal', 'project'].includes(event.event_type) && event.show_id) return `show:${event.show_id}`;
   if (event.color_group_id) return `color:${event.color_group_id}`;
   return 'other';
 }
@@ -11,7 +11,7 @@ export function getEventGroup(event) {
 export function getEventColor(event) {
   if (event.event_type === 'performance') return PERFORMANCE_COLOR;
   // Stable IDs keep colors through renames, aliases and date changes.
-  const isCatalogRehearsal = event.event_type === 'rehearsal' && !!event.show_id;
+  const isCatalogRehearsal = ['rehearsal', 'project'].includes(event.event_type) && !!event.show_id;
   const id = isCatalogRehearsal ? event.show_id : event.color_group_id;
   if (!id) return OTHER_COLOR;
   // These IDs come from independent tables. Interleave their namespaces:
@@ -54,7 +54,7 @@ export function calendarDetails(events) {
     if (!groups.has(key)) groups.set(key, {
       key,
       label: event.event_type === 'performance' ? (event.show_name || event.title)
-        : event.event_type === 'rehearsal' && event.show_id ? event.show_name
+        : ['rehearsal', 'project'].includes(event.event_type) && event.show_id ? event.show_name
           : event.color_group_name || 'Остальные события',
       count: 0,
     });

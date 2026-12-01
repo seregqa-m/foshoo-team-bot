@@ -344,9 +344,10 @@ def build_context(
     from modules.theater.routing import show_aliases
     from modules.theater.services import normalize_name
     aliases = show_aliases(db)
-    names = {show.name for show in aliases.values()}
+    names = {show.name for show in aliases.values() if not show.calendar_only}
     names.update(aliases[normalize_name(name)].name if normalize_name(name) in aliases else name
-                 for name in sheets.get('shows', []))
+                 for name in sheets.get('shows', [])
+                 if normalize_name(name) not in aliases or not aliases[normalize_name(name)].calendar_only)
 
     upcoming = _collect_upcoming_events(db)
     recent_exp, recent_inc = _collect_recent_transactions(db)
@@ -365,6 +366,7 @@ def build_context(
         "projects": FINANCE_PROJECTS,
         "expense_types": FINANCE_EXPENSE_TYPES,
         "shows": sorted(names),
+        "calendar_projects": sorted({show.name for show in aliases.values() if show.calendar_only}),
         "actors": [{"name": name, "username": u} for u, name in actor_mapping.items()],
         "upcoming_events": upcoming,
         "active_polls": active_polls,

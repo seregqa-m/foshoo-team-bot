@@ -1,5 +1,6 @@
 """Event type tags and show names are independent parts of a calendar title."""
 import re
+from collections.abc import Mapping
 
 
 EVENT_TYPES = {
@@ -32,6 +33,13 @@ def classify_event(title, show_names=()):
     Aliases match whole words, so ЛГ never matches inside another word.
     """
     title = title or ""
+    # Calendar projects must never become replaceable rehearsals or shows,
+    # even if an old event still has a rehearsal/performance tag.
+    if isinstance(show_names, Mapping) and any(getattr(s, 'calendar_only', False) for s in show_names.values()):
+        from modules.theater.routing import match_show
+        project = match_show(title, {key: s for key, s in show_names.items() if s is not None})
+        if project is not None and getattr(project, 'calendar_only', False):
+            return {'event_type': 'project', 'show_name': project.name}
     bracket_values = [next(group for group in match.groups() if group is not None)
                       for match in BRACKETS.finditer(title)]
     event_type = next((EVENT_TYPES[tag] for raw in bracket_values

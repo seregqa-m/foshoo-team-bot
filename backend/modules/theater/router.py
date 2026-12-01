@@ -17,7 +17,7 @@ router = APIRouter(prefix='/api/admin/theater', tags=['theater'],
 
 def show_data(show):
     return {'id': show.id, 'name': show.name, 'telegram_chat_id': show.telegram_chat_id,
-            'revision': show.revision}
+            'revision': show.revision, 'calendar_only': show.calendar_only}
 
 
 @router.get('')
@@ -49,9 +49,13 @@ class ShowRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class CreateShowRequest(ShowRequest):
+    calendar_only: bool = Field(default=False, strict=True)
+
+
 @router.post('/shows')
-def add_show(req: ShowRequest, request: Request, db: Session = Depends(get_db)):
-    added = import_shows(db, request.state.telegram_user.id, [req.name])
+def add_show(req: CreateShowRequest, request: Request, db: Session = Depends(get_db)):
+    added = import_shows(db, request.state.telegram_user.id, [req.name], calendar_only=req.calendar_only)
     return {'added': added}
 
 

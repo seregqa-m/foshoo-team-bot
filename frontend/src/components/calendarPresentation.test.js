@@ -1,5 +1,16 @@
 import { calendarFilters, calendarDetails, getEventDetailKey, getEventColor, matchesCalendarFilter, PERFORMANCE_COLOR, OTHER_COLOR } from './calendarPresentation';
 
+test('calendar projects keep a stable identity under Other, outside shows and rehearsals', () => {
+  const project = { event_type: 'project', show_id: 9, show_name: 'Вдовы', title: 'ВДОВЫ' };
+  expect(calendarFilters([project]).map(f => f.key)).toEqual(['all', 'other']);
+  expect(matchesCalendarFilter(project, 'shows')).toBe(false);
+  expect(matchesCalendarFilter(project, 'rehearsals')).toBe(false);
+  expect(getEventColor(project)).not.toBe(PERFORMANCE_COLOR);
+  expect(getEventColor(project)).not.toBe(OTHER_COLOR);
+  expect(getEventColor({ ...project, title: 'Вдовы [Реп]', color_group_id: 3 })).toBe(getEventColor(project));
+  expect(calendarDetails([project])).toEqual([{ key: 'show:9', label: 'Вдовы', count: 1 }]);
+});
+
 test('show IDs and recurring-group IDs occupy separate color identities', () => {
   const colors = [];
   for (let id = 1; id <= 32; id += 1) {

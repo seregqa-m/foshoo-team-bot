@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session, selectinload
 from core.database import get_db
 from config import GOOGLE_CALENDAR_JSON, GOOGLE_SHEETS_ID, ADMIN_ID
-from modules.theater.routing import campaign_destinations, poll_link
+from modules.theater.routing import campaign_destinations, poll_link, show_aliases
 from modules.attendance.services import option_day
 from .models import AvailabilityCampaign, AvailabilityPoll, AvailabilityPollOption, AvailabilityVote
 from modules.calendar.models import CalendarEvent
@@ -48,8 +48,9 @@ def get_next_month_events(db: Session = Depends(get_db), month: str | None = Non
     ).order_by(CalendarEvent.start_time).all()
 
     result = []
+    aliases = show_aliases(db)
     for e in events:
-        if not is_rehearsal(e.title):
+        if not is_rehearsal(e.title, aliases):
             continue
         result.append({
             "id": e.id,

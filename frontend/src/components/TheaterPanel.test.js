@@ -82,6 +82,27 @@ test('denied catalog hides all editing controls', async () => {
   expect(container.textContent).toContain('Нет глобальных прав');
 });
 
+test('calendar-only project creation is explicit and has no chat input to fill', async () => {
+  await open();
+  await change('Новый спектакль', 'Вдовы');
+  await act(async () => Simulate.change(container.querySelector('input[type="checkbox"]'), { target: { checked: true } }));
+  await submit('Добавить спектакль');
+  expect(client.post).toHaveBeenCalledWith('/api/admin/theater/shows', { name: 'Вдовы', calendar_only: true });
+  expect(container.textContent).toContain('Календарный проект добавлен.');
+});
+
+test('calendar projects display their scope and disable chat binding', async () => {
+  data.shows.push({ id: 2, name: 'Вдовы', telegram_chat_id: null, revision: 0, calendar_only: true });
+  await open();
+  expect(field('ID чата: Вдовы').disabled).toBe(true);
+  expect(container.textContent).toContain('Календарный проект · без афиши и опросов');
+  await change('Название: Вдовы', 'Вдовы — проект');
+  await submit('Настройки спектакля Вдовы');
+  expect(client.put).toHaveBeenCalledWith('/api/admin/theater/shows/2', {
+    name: 'Вдовы — проект', telegram_chat_id: null, expected_revision: 0,
+  });
+});
+
 test('import is explicit and reports added shows', async () => {
   await open();
   expect(client.post).not.toHaveBeenCalled();

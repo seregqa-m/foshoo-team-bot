@@ -11,7 +11,7 @@ from core.time import as_local
 from modules.attendance.models import DayAnswer
 from modules.calendar.classification import classify_event
 from modules.calendar.models import CalendarEvent
-from modules.theater.routing import show_aliases, match_show
+from modules.theater.routing import show_aliases, match_show, exclude_calendar_projects
 from sheets_client import _format_schedule_header
 
 from .models import PlanningAssignment, RepertoireSettings
@@ -43,7 +43,7 @@ def load_snapshot(db, client, month, fresh=False):
     before, after = first - timedelta(days=6), last + timedelta(days=6)
     source = read_sheets(client, fresh)
     aliases = show_aliases(db)
-    source['catalog'] = sorted({s.name for s in aliases.values()})
+    exclude_calendar_projects(source, aliases)
     source['show_aliases'] = {norm(k): s.name for k, s in aliases.items()}
     for row in source['casts'][1:]:
         show = match_show(row[0], aliases, exact=True) if row else None
@@ -94,6 +94,9 @@ def load_snapshot(db, client, month, fresh=False):
     for selected_month in sorted({before.strftime('%Y-%m'), month, after.strftime('%Y-%m')}):
         for slot in build_plan(source, selected_month)['slots']:
             if not before.isoformat() <= slot['date'] <= after.isoformat() or not slot['assigned_show']:
+                continue
+            assigned = match_show(slot['assigned_show'], aliases, exact=True)
+            if assigned and assigned.calendar_only:
                 continue
             name = next((n for n in names if norm(n) == norm(slot['assigned_show'])), slot['assigned_show'])
             key = show_keys.get(name, 'sheet:' + norm(name))

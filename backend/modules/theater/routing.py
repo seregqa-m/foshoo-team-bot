@@ -42,6 +42,7 @@ def event_destination(db, event):
         show = saved_event_show(db, event) or resolve_show(db, event.title)
     except HTTPException as exc:
         raise ShowSelectionRequired() from exc
+    require_poll_show(show)
     if not show.telegram_chat_id:
         raise HTTPException(409, f'Для «{show.name}» не указан ID чата в настройках')
     return show
@@ -63,6 +64,7 @@ def select_event_show(db, event, show_id):
     show = db.get(TheaterShow, show_id)
     if not show:
         raise ShowSelectionRequired()
+    require_poll_show(show)
     try:
         current = saved_event_show(db, event) or resolve_show(db, event.title)
     except HTTPException:
@@ -80,10 +82,24 @@ def campaign_destinations(db, names):
     destinations = {}
     for name in names:
         show = resolve_show(db, name, exact=True)
+        require_poll_show(show)
         if not show.telegram_chat_id:
             raise HTTPException(409, f'Для «{show.name}» не указан ID чата в настройках')
         destinations.setdefault(show.telegram_chat_id, set()).add(show.name)
     return {chat: sorted(shows) for chat, shows in destinations.items()}
+
+
+def require_poll_show(show):
+    if show.calendar_only:
+        raise HTTPException(409, f'«{show.name}» — календарный проект без опросов.')
+
+
+def exclude_calendar_projects(source, aliases):
+    """Keep calendar-only identities out of both catalog and legacy Sheets casts."""
+    source['catalog'] = sorted({s.name for s in aliases.values() if not s.calendar_only})
+    excluded = {key for key, show in aliases.items() if show.calendar_only}
+    source['casts'] = source['casts'][:1] + [row for row in source['casts'][1:]
+        if not row or normalize_name(str(row[0])) not in excluded]
 
 
 def sheet_show_names(db, name):

@@ -76,13 +76,16 @@ def get_events(days: int = 30, db: Session = Depends(get_db), include_past: bool
     def classification(event):
         result = classify_event(event.title, aliases)
         saved = saved_event_show(db, event)
-        show = saved or match_show(event.title, aliases)
+        matched = match_show(event.title, aliases)
+        # An old poll selection does not turn a newly registered project into
+        # another show's calendar. Keep the historical poll record untouched.
+        show = matched if result['event_type'] == 'project' else saved or matched
         result["show_id"] = show.id if show else None
         result["show_name"] = show.name if show else None
-        result["poll_show_name"] = saved.name if saved else None
+        result["poll_show_name"] = saved.name if saved and result['event_type'] != 'project' else None
         result.update(color_group_id=None, color_group_name=None)
         title = normalize_title(event.title)
-        if result['event_type'] != 'performance' and not (result['event_type'] == 'rehearsal' and show) and not always_gray(title):
+        if result['event_type'] != 'performance' and not (result['event_type'] in ('rehearsal', 'project') and show) and not always_gray(title):
             result.update(colors.get(title, {}))
         return result
 
@@ -272,7 +275,7 @@ async def launch_poll_for_event(
             'shows': [{'id': show.id, 'name': show.name,
                        'telegram_chat_id': show.telegram_chat_id,
                        'chat_title': chats.get(show.telegram_chat_id)}
-                      for show in db.query(TheaterShow).order_by(TheaterShow.name).all()],
+                      for show in db.query(TheaterShow).filter_by(calendar_only=False).order_by(TheaterShow.name).all()],
         }) from exc
 
 

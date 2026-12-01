@@ -51,7 +51,7 @@ def similar_titles(left, right):
 def _eligible(db, event, aliases):
     kind = classify_event(event.title, aliases)['event_type']
     return kind != 'performance' and not (
-        kind == 'rehearsal' and (saved_event_show(db, event) or match_show(event.title, aliases)))
+        kind in ('rehearsal', 'project') and (saved_event_show(db, event) or match_show(event.title, aliases)))
 
 
 def color_groups(db, aliases):

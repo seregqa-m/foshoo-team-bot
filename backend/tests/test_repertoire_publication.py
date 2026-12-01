@@ -150,6 +150,18 @@ class RepertoirePublicationTests(unittest.TestCase):
         self.assertEqual(self.events['rep']['summary'], 'Другой [Спект]')
         self.assertEqual(self.google.patch_event.call_count, 1)
 
+    def test_calendar_project_with_legacy_rehearsal_tag_is_never_replaced(self):
+        from modules.theater.models import TheaterShow
+        self.db.add(TheaterShow(name='Вдовы', normalized_name='вдовы', calendar_only=True))
+        self.db.commit()
+        self.events['project'] = {**copy.deepcopy(self.events['rep']), 'id': 'project', 'summary': 'Вдовы [Реп]'}
+        CalendarService(self.db, self.google).sync_from_google(self.list_events(self.google, '2028-10'))
+        preview = self.preview([('2028-10-07', 'catalog:2')])
+        self.assertEqual([t['id'] for t in preview['actions'][0]['targets']], ['rep'])
+        self.confirm(preview)
+        self.assertEqual(self.events['project']['summary'], 'Вдовы [Реп]')
+        self.assertEqual(self.google.patch_event.call_count, 1)
+
     def test_lost_create_response_is_reconciled_without_duplicate(self):
         preview = self.preview([('2028-10-14', 'catalog:1')])
         def lost(*args):

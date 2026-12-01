@@ -51,6 +51,8 @@ def combination_plan(db, source):
         show = aliases.get(normalize_name(str(row[0])))
         if not show:
             unresolved.add(str(row[0]).strip())
+        elif show.calendar_only:
+            continue  # Projects enter subscriptions only through explicit selection.
         else:
             actors[normalize_name(str(row[2]))].add(show.id)
     if unresolved:
@@ -81,13 +83,13 @@ def selected_plan(db, show_names=None):
         return combination_plan(db, read_roster())
     if not isinstance(show_names, list) or not show_names or len(show_names) > 100 or any(
             not isinstance(name, str) or not name.strip() for name in show_names):
-        raise HTTPException(422, 'Укажите непустой список названий спектаклей.')
+        raise HTTPException(422, 'Укажите непустой список названий спектаклей или календарных проектов.')
     aliases = show_aliases(db)
     shows = {}
     for name in show_names:
         show = match_show(name, aliases, exact=True)
         if show is None:
-            raise HTTPException(409, f'Спектакль «{name}» не найден. Укажите точное название или псевдоним из каталога.')
+            raise HTTPException(409, f'«{name}» не найден в каталоге спектаклей и календарных проектов. Укажите точное название или псевдоним.')
         shows[show.id] = show.name
     return {**plan_for_sets([shows.keys()], shows), 'show_names': sorted(shows.values())}
 
@@ -165,9 +167,11 @@ def build_feed(db, row):
     ).order_by(CalendarEvent.start_time, CalendarEvent.id).all()
     selected = []
     for event in events:
-        if classify_event(event.title, aliases)['event_type'] not in ('rehearsal', 'performance'):
+        kind = classify_event(event.title, aliases)['event_type']
+        if kind not in ('rehearsal', 'performance', 'project'):
             continue
-        show = saved_event_show(db, event) or match_show(event.title, aliases)
+        matched = match_show(event.title, aliases)
+        show = matched if kind == 'project' else saved_event_show(db, event) or matched
         if show and show.id in ids:
             selected.append(event)
     return render_calendar(selected, row.name)

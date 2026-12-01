@@ -239,7 +239,7 @@ def _chat_shows(chat_id):
     from core.database import SessionLocal
     from modules.theater.models import TheaterShow
     with SessionLocal() as db:
-        return [s.name for s in db.query(TheaterShow).filter_by(telegram_chat_id=chat_id)]
+        return [s.name for s in db.query(TheaterShow).filter_by(telegram_chat_id=chat_id, calendar_only=False)]
 
 
 def _prepare_campaign(year, month_num, chat_id=None):
@@ -250,10 +250,11 @@ def _prepare_campaign(year, month_num, chat_id=None):
     from modules.theater.models import TheaterShow
     from modules.calendar.classification import is_rehearsal
     from modules.availability.router import CreateCampaignRequest
+    from modules.theater.routing import show_aliases
     first = datetime(year, month_num, 1)
     last = datetime(year, month_num, calendar.monthrange(year, month_num)[1], 23, 59, 59)
     with SessionLocal() as db:
-        query = db.query(TheaterShow)
+        query = db.query(TheaterShow).filter_by(calendar_only=False)
         if chat_id is not None:
             query = query.filter_by(telegram_chat_id=chat_id)
         shows = [s.name for s in query.all()]
@@ -261,8 +262,9 @@ def _prepare_campaign(year, month_num, chat_id=None):
             CalendarEvent.start_time >= first, CalendarEvent.start_time <= last,
             CalendarEvent.is_cancelled == False,
         ).order_by(CalendarEvent.start_time).all()
+        aliases = show_aliases(db)
         return CreateCampaignRequest(show_names=shows,
-            event_ids=[e.id for e in events if is_rehearsal(e.title)])
+            event_ids=[e.id for e in events if is_rehearsal(e.title, aliases)])
 
 
 async def _launch_campaign_for_month(year: int, month_num: int, chat_id: int) -> dict:

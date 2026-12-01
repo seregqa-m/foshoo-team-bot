@@ -40,11 +40,12 @@ function ShowRow({ show, busy, save }) {
       <input className="form-input" aria-label={`Название: ${show.name}`} form={formId}
         value={name} required maxLength={200} disabled={busy}
         onChange={event => { setName(event.target.value); setSaved(false); }} />
+      {show.calendar_only && <small>Календарный проект · без афиши и опросов</small>}
     </td>
     <td>
       <form id={formId} aria-label={`Настройки спектакля ${show.name}`} onSubmit={submit}>
         <input className="form-input" aria-label={`ID чата: ${show.name}`} value={chatId}
-          placeholder="Не назначен" disabled={busy} autoComplete="off" spellCheck={false}
+          placeholder={show.calendar_only ? 'Без опросов' : 'Не назначен'} disabled={busy || show.calendar_only} autoComplete="off" spellCheck={false}
           onChange={event => { setChatId(event.target.value); setSaved(false); }} />
         <button className="btn btn-secondary" type="submit" disabled={busy || !changed || !name.trim()}>Сохранить</button>
         {error && <div className="theater-table__error" role="alert">{error}</div>}
@@ -57,6 +58,7 @@ function ShowRow({ show, busy, save }) {
 export default function TheaterPanel() {
   const [data, setData] = useState(null);
   const [name, setName] = useState('');
+  const [calendarOnly, setCalendarOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -100,6 +102,7 @@ export default function TheaterPanel() {
 
   return <section aria-label="Спектакли и чаты" className="card-white theater-panel">
     <h3>Спектакли и чаты</h3>
+    <p>Календарный проект, например «Вдовы», можно включать в календарные подписки без ролей, афиши и опросов. При добавлении выберите «Только календарь»; события называйте просто именем проекта.</p>
     <p>Спектакль можно добавить без чата — в том числе внешний показ. Оставьте ID пустым: название будет распознаваться в календаре, а опросы в чат отправляться не будут.</p>
     <p>Для спектаклей с опросами укажите ID чата и сохраните строку. Пустое поле снимает привязку.</p>
     <p>Бот должен быть администратором группы с правом закреплять сообщения.</p>
@@ -130,15 +133,18 @@ export default function TheaterPanel() {
         {membersChat && <ChatMembers key={membersChat} chatId={membersChat} />}
       </details>
       <details className="theater-panel__add">
-        <summary>Добавить спектакль</summary>
+        <summary>Добавить спектакль или календарный проект</summary>
         <form aria-label="Добавить спектакль" onSubmit={event => {
           event.preventDefault();
-          if (name.trim()) run(() => client.post(`${endpoint}/shows`, { name: name.trim() }), result => {
-            setName(''); return result.added ? 'Спектакль добавлен.' : 'Этот спектакль уже есть в таблице.';
+          if (name.trim()) run(() => client.post(`${endpoint}/shows`, { name: name.trim(), calendar_only: calendarOnly }), result => {
+            setName(''); setCalendarOnly(false);
+            return result.added ? (calendarOnly ? 'Календарный проект добавлен.' : 'Спектакль добавлен.') : 'Это название уже есть в каталоге.';
           });
         }}>
           <input className="form-input" aria-label="Новый спектакль" value={name} required maxLength={200}
             placeholder="Название спектакля" disabled={busy || loading} onChange={event => setName(event.target.value)} />
+          <label><input type="checkbox" checked={calendarOnly} disabled={busy || loading}
+            onChange={event => setCalendarOnly(event.target.checked)} /> Только календарь — без ролей, афиши и опросов</label>
           <button type="submit" className="btn btn-secondary" disabled={busy || loading || !name.trim()}>Добавить</button>
         </form>
       </details>

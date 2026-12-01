@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from .models import Poll
 from .services import PollingService
-from modules.theater.routing import event_destination, select_event_show
+from modules.theater.routing import event_destination, select_event_show, show_aliases
 from modules.calendar.classification import is_rehearsal
 
 delivery_lock = asyncio.Lock()
@@ -42,7 +42,7 @@ async def publish_event(db, bot, event, user_id, *, automatic=False, show_id=Non
         db.expire_all()
         if event.is_cancelled:
             raise HTTPException(404, 'Событие не найдено или отменено')
-        if not is_rehearsal(event.title):
+        if not is_rehearsal(event.title, show_aliases(db)):
             raise HTTPException(409, 'Опрос доступен для репетиции. Укажите в названии Репетиция или [Реп].')
         if show_id is not None:
             select_event_show(db, event, show_id)

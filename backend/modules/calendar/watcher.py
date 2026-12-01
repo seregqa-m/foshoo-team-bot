@@ -19,6 +19,11 @@ def naming_problem(title, aliases):
     title = title or ''
     if not title.strip():
         return 'У события нет названия. Укажите название и тип: «Название [Реп]» или «Название [Спект]». Для обычного события достаточно понятного названия.'
+    show = match_show(title, aliases)
+    if show and show.calendar_only:
+        if ' '.join(title.split()).casefold() != show.name.casefold():
+            return f'Для календарного проекта используйте название «{show.name}» без меток репетиции и спектакля.'
+        return None
     explicit = set()
     for match in BRACKETS.finditer(title):
         raw = next(v for v in match.groups() if v is not None)

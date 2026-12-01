@@ -108,7 +108,7 @@ def register_chat(db, actor_id, chat_id, title):
         raise
 
 
-def import_shows(db, actor_id, names):
+def import_shows(db, actor_id, names, *, calendar_only=False):
     """Add missing names only. Never overwrite an existing name or route."""
     cleaned = {}
     for value in names:
@@ -122,12 +122,12 @@ def import_shows(db, actor_id, names):
         existing.update(row.normalized_name for row in db.query(TheaterShowAlias).all())
         added = [name for key, name in cleaned.items() if key not in existing]
         for name in added:
-            show = TheaterShow(name=name, normalized_name=normalize_name(name))
+            show = TheaterShow(name=name, normalized_name=normalize_name(name), calendar_only=calendar_only)
             db.add(show)
             db.flush()
             db.add(TheaterShowAlias(normalized_name=show.normalized_name, show_id=show.id))
         if added:
-            audit(db, actor_id, 'shows_added', names=added)
+            audit(db, actor_id, 'shows_added', names=added, calendar_only=calendar_only)
         db.commit()
         return len(added)
     except Exception:
@@ -143,6 +143,8 @@ def set_show(db, actor_id, show_id, name, chat_id, expected_revision, verified_c
             raise HTTPException(404, 'Спектакль не найден')
         if show.revision != expected_revision:
             raise HTTPException(409, 'Настройки изменил другой администратор. Обновите список.')
+        if show.calendar_only and chat_id is not None:
+            raise HTTPException(422, 'Календарный проект не участвует в опросах: оставьте ID чата пустым.')
         if chat_id is not None and verified_chat_title is None and db.get(TheaterChat, chat_id) is None:
             raise HTTPException(404, 'Сначала зарегистрируйте и проверьте чат')
         name = ' '.join(name.split())

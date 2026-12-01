@@ -269,7 +269,7 @@ function EventCard({ event, userId, onEdit, isAdmin, isPollable, isPast, poll, o
       <div className="event-body">
         <div className="event-title" style={{ paddingRight: isAdmin ? 24 : 0 }}>{event.title}</div>
         <span className="event-type-label">{event.event_type === 'performance' ? 'Спектакль'
-          : event.event_type === 'rehearsal' ? 'Репетиция' : 'Прочее'}</span>
+          : event.event_type === 'rehearsal' ? 'Репетиция' : event.event_type === 'project' ? 'Календарный проект' : 'Прочее'}</span>
         {(event.poll_show_name || event.show_name) && !event.title.toLowerCase().includes((event.poll_show_name || event.show_name).toLowerCase()) && (
           <div className="event-meta">{event.poll_show_name || event.show_name}</div>
         )}
@@ -480,6 +480,7 @@ function EventModal({ event, onClose, onSaved, onDeleted }) {
             <input className="form-input" value={form.title} onChange={e => set('title', e.target.value)} placeholder="Репетиция «Гамлет»" required />
             <div className="event-meta">Репетиция: Репетиция [Цианистый Калий] или Цианистый Калий [Реп]. Показ: известное название спектакля без типа или с меткой [Спект] / [Спектакль].</div>
             <div className="event-meta">Для внешнего показа добавьте [Спект] или [Спектакль], например «Фрекен Жюли [Спектакль]». Чат и добавление в каталог для такой метки не нужны. Регистр букв в названиях и метках не важен.</div>
+            <div className="event-meta">Календарный проект называйте без меток, например «Вдовы». Он доступен в подписках, но не участвует в афише и опросах.</div>
           </div>
           <div className="form-group">
             <label className="form-label">Начало *</label>
@@ -632,6 +633,7 @@ export default function CalendarView({ userId, isAdmin, active = true, dataVersi
         <ul>
           <li><strong>Репетиция:</strong> название спектакля и метка <code>[Реп]</code> или <code>[Репетиция]</code>. Например: «Микрополь [Репетиция]» или «Цианистый Калий [Реп]».</li>
           <li><strong>Спектакль:</strong> известное название без метки уже означает показ — например, «УРОД». Можно явно добавить <code>[Спект]</code> или <code>[Спектакль]</code>.</li>
+          <li><strong>Календарный проект:</strong> название из каталога без меток, например «Вдовы». В настройках проекта должен быть выбран режим «Только календарь».</li>
           <li><strong>Название:</strong> используйте название из каталога «Спектакли и чаты» или сохранённый псевдоним. Вместо «Репетиция труппа 2» укажите конкретный спектакль. Для внешнего показа, которого нет в каталоге, добавьте <code>[Спект]</code> или <code>[Спектакль]</code>.</li>
         </ul>
         <p>Регистр букв в названиях и метках не важен: «урод», «УРОД» и «Урод» распознаются одинаково, как и <code>[спектакль]</code> и <code>[СПЕКТАКЛЬ]</code>.</p>
