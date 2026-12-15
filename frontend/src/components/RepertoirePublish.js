@@ -7,7 +7,6 @@ const time = value => value?.slice(11, 16) || 'весь день';
 export default function RepertoirePublish({ data, variant, publication, onClose, onApplied }) {
   const [preview, setPreview] = useState(publication || null);
   const [choices, setChoices] = useState({});
-  const [locations, setLocations] = useState({});
   const [busy, setBusy] = useState(!publication);
   const [error, setError] = useState('');
   const guard = useRef(false);
@@ -29,12 +28,12 @@ export default function RepertoirePublish({ data, variant, publication, onClose,
     return () => { active = false; };
   }, [data, variant, publication]);
   const continuing = preview && preview.status !== 'preview';
-  const valid = preview && (continuing || preview.actions.every(a => a.kind === 'replace' ? !!choices[a.date] : !!locations[a.date]?.trim()));
+  const valid = preview && (continuing || preview.actions.every(a => a.kind === 'create' || choices[a.date]));
   const apply = async () => {
     if (guard.current || !valid) return;
     guard.current = true; setBusy(true); setError('');
     try {
-      const { data: result } = await client.post('/api/planning/repertoire/lock', { preview_id: preview.id, choices, locations });
+      const { data: result } = await client.post('/api/planning/repertoire/lock', { preview_id: preview.id, choices });
       setPreview(result);
       if (result.status === 'complete') onApplied();
     } catch (e) { setError(errorText(e)); }
@@ -75,7 +74,7 @@ export default function RepertoirePublish({ data, variant, publication, onClose,
           </select></label>}
           {target && <p>Было: {target.title} · {time(target.start_time)}–{time(target.end_time)}{target.recurring && ' · только эта дата серии'}</p>}
           <p>Будет: <strong>{action.title}</strong> · {time(action.start_time)}–{time(action.end_time)}</p>
-          {action.kind === 'create' ? <label className="repertoire-field">Место показа<input className="form-input" aria-label={`Место ${action.date}`} maxLength={500} disabled={busy || continuing} value={action.body?.location || locations[action.date] || ''} onChange={e => setLocations(old => ({ ...old, [action.date]: e.target.value }))} /></label> : <p>Место: {target?.location || 'не указано в репетиции'}. Описание события сохраняется.</p>}
+          {target && <p>Место и описание репетиции сохранятся.</p>}
         </div>;
       })}
       {preview.error && <p className="planning-warning" role="alert">{preview.error} Сохранено: {preview.done} из {preview.actions.length}.</p>}

@@ -65,7 +65,7 @@ class RepertoirePublicationTests(unittest.TestCase):
         return preview_publication(request, self.http, self.db)
 
     def confirm(self, preview):
-        return confirm_publication(ConfirmPublication(preview_id=preview['id'], choices={'2028-10-07': 'rep'}, locations={'2028-10-14': 'Новый зал'}), self.http, self.db)
+        return confirm_publication(ConfirmPublication(preview_id=preview['id'], choices={'2028-10-07': 'rep'}), self.http, self.db)
 
     def test_preview_does_not_write_google_and_confirmation_renames_one_instance_creates_free_day(self):
         preview = self.preview()
@@ -76,6 +76,8 @@ class RepertoirePublicationTests(unittest.TestCase):
         self.assertEqual(self.events['rep']['summary'], 'Другой [Спект]')
         self.assertEqual(self.events['rep']['start']['dateTime'][11:16], '19:00')
         self.assertEqual(self.events['rep']['description'], 'Описание')
+        self.assertEqual(self.events['rep']['location'], 'Зал')
+        self.assertEqual(self.google.ensure_planned_event.call_args.args[2].get('location', ''), '')
         self.assertEqual(self.events['rep']['recurringEventId'], 'series')
         self.assertEqual(len(self.events), 2)
         self.assertEqual(self.db.query(CalendarEvent).count(), 2)
@@ -117,12 +119,20 @@ class RepertoirePublicationTests(unittest.TestCase):
         self.assertEqual(plan['maximum'], 0)
         self.google.patch_event.assert_not_called(); self.google.ensure_planned_event.assert_not_called()
 
-    def test_missing_choice_or_location_requires_review_before_any_write(self):
+    def test_missing_choice_or_oversized_location_rejected_before_any_write(self):
         preview = self.preview()
-        for request in (ConfirmPublication(preview_id=preview['id']), ConfirmPublication(preview_id=preview['id'], choices={'2028-10-07': 'rep'})):
+        for request in (ConfirmPublication(preview_id=preview['id']),
+                        ConfirmPublication(preview_id=preview['id'], choices={'2028-10-07': 'rep'},
+                                           locations={'2028-10-14': 'x' * 501})):
             with self.assertRaises(HTTPException) as error: confirm_publication(request, self.http, self.db)
             self.assertEqual(error.exception.status_code, 422)
         self.google.patch_event.assert_not_called(); self.google.ensure_planned_event.assert_not_called()
+
+    def test_older_client_can_still_send_a_location(self):
+        preview = self.preview([('2028-10-14', 'catalog:1')])
+        request = ConfirmPublication(preview_id=preview['id'], locations={'2028-10-14': 'Зал'})
+        self.assertEqual(confirm_publication(request, self.http, self.db)['status'], 'complete')
+        self.assertEqual(self.google.ensure_planned_event.call_args.args[2]['location'], 'Зал')
 
     def test_reopening_same_preview_renews_confirmation_expiry(self):
         preview = self.preview([])

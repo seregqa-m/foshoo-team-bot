@@ -17,22 +17,29 @@ const button = text => [...container.querySelectorAll('button')].find(b => b.tex
 beforeEach(() => { global.IS_REACT_ACT_ENVIRONMENT = true; jest.resetAllMocks(); container = document.createElement('div'); document.body.append(container); root = createRoot(container); });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-test('explicit confirmation requires selecting ambiguous rehearsal and location; double click sends once', async () => {
+test('new show and a single rehearsal are ready to confirm without a location', async () => {
+  const result = preview();
+  result.actions[0].targets = [{ ...targets[0], location: '' }];
+  client.post.mockResolvedValueOnce({ data: result });
+  await act(async () => root.render(<RepertoirePublish data={data} variant={variant} onApplied={() => {}} onClose={() => {}} />));
+  expect(container.querySelector('input')).toBeNull();
+  expect(button('Подтвердить и обновить календарь').disabled).toBe(false);
+});
+
+test('explicit confirmation requires selecting ambiguous rehearsal; double click sends once', async () => {
   client.post.mockResolvedValueOnce({ data: preview() });
   const onApplied = jest.fn();
   await act(async () => root.render(<RepertoirePublish data={data} variant={variant} onApplied={onApplied} onClose={() => {}} />));
   const confirm = button('Подтвердить и обновить календарь');
   expect(confirm.disabled).toBe(true);
   act(() => Simulate.change(container.querySelector('[aria-label="Репетиция 2028-10-07"]'), { target: { value: 'second' } }));
-  expect(confirm.disabled).toBe(true);
-  act(() => Simulate.change(container.querySelector('[aria-label="Место 2028-10-14"]'), { target: { value: 'Зал 2' } }));
   expect(confirm.disabled).toBe(false);
   expect(container.textContent).toContain('только эта дата серии');
   expect(client.post).toHaveBeenCalledTimes(1);
   let finish;
   client.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   act(() => { confirm.click(); confirm.click(); });
-  expect(client.post).toHaveBeenLastCalledWith('/api/planning/repertoire/lock', { preview_id: 'preview', choices: { '2028-10-07': 'second' }, locations: { '2028-10-14': 'Зал 2' } });
+  expect(client.post).toHaveBeenLastCalledWith('/api/planning/repertoire/lock', { preview_id: 'preview', choices: { '2028-10-07': 'second' } });
   expect(client.post).toHaveBeenCalledTimes(2);
   await act(async () => finish({ data: { ...preview(), status: 'complete' } }));
   expect(onApplied).toHaveBeenCalledTimes(1);

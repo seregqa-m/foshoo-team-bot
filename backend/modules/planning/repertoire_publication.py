@@ -197,8 +197,8 @@ def confirm_publication(req: ConfirmPublication, request: Request, db: Session =
                 else:
                     action['event_id'] = digest(['affiche', row.id, action['date']])
                 location = target['location'] if target else req.locations.get(action['date'], '').strip()
-                if not target and (not location or len(location) > 500):
-                    raise HTTPException(422, f'{action["date"]}: укажите место нового показа (до 500 символов)')
+                if not target and len(location) > 500:
+                    raise HTTPException(422, f'{action["date"]}: место показа не должно превышать 500 символов')
                 action['body'] = {'summary': action['title'], 'location': location,
                     'description': target['description'] if target else '',
                     'start': {'dateTime': action['start_time'], 'timeZone': TIMEZONE},
