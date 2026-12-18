@@ -13,7 +13,12 @@ from aiogram.types import (
     WebAppInfo, PollAnswer,
 )
 from aiogram.filters import Command
-from config import BOT_TOKEN, MINI_APP_URL, TELEGRAM_PROXY_URL, GROUP_CHAT_ID, MODERATION_CHANNEL, MODERATION_ADMIN_ID, MODERATION_AUTO_DELETE, LLM_ENABLED
+from aiogram.methods import PinChatMessage
+from config import (
+    BOT_TOKEN, MINI_APP_URL, TELEGRAM_PROXY_URL, GROUP_CHAT_ID, MODERATION_CHANNEL,
+    MODERATION_ADMIN_ID, MODERATION_AUTO_DELETE, LLM_ENABLED, ASSISTANT_ENABLED,
+)
+from modules.assistant import group_chat
 from modules.moderation.services import ModerationService
 
 logger = logging.getLogger(__name__)
@@ -36,12 +41,28 @@ async def on_chat_member(event):
 async def moderate_discussion(handler, event, data):
     if await moderation.inspect(event, data['bot'], data['event_update'].update_id):
         return
+    if LLM_ENABLED and ASSISTANT_ENABLED:
+        await group_chat.record(event, data['bot'], incoming=True)
     return await handler(event, data)
 
 
 @dp.edited_message()
 async def moderate_edited_comment(message: Message, event_update):
-    await moderation.inspect(message, bot, event_update.update_id)
+    if await moderation.inspect(message, bot, event_update.update_id):
+        return
+    if LLM_ENABLED and ASSISTANT_ENABLED:
+        await group_chat.record(message, bot, incoming=True)
+
+
+@bot.session.middleware()
+async def remember_outgoing(make_request, bot, method):
+    result = await make_request(bot, method)
+    if LLM_ENABLED and ASSISTANT_ENABLED:
+        if isinstance(result, Message):
+            await group_chat.record(result, bot)
+        elif result is True and isinstance(method, PinChatMessage) and isinstance(method.chat_id, int):
+            await group_chat.record_pin(method.chat_id, method.message_id)
+    return result
 
 
 @dp.callback_query(F.data.startswith('mod:'))
@@ -213,13 +234,15 @@ async def _llm_confirm_intent(text: str, month_label: str) -> bool:
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}))
 async def handle_group_message(message: Message):
-    if not LLM_ENABLED:
+    if not LLM_ENABLED or not message.text:
         return
     if not await asyncio.to_thread(_chat_shows, message.chat.id):
         return
-    if not message.text:
-        return
     intent = _detect_availability_intent(message.text)
+    mode = await group_chat.reply_mode(message, bot) if ASSISTANT_ENABLED else None
+    if mode and not (intent and "опрос" in message.text.casefold()):
+        await group_chat.answer(message, directly_addressed=mode == "direct")
+        return
     if not intent:
         return
     year, month_num, month_label = intent

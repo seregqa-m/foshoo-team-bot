@@ -1,6 +1,21 @@
-from sqlalchemy import Column, Integer, String, DateTime, Text, Boolean
+from sqlalchemy import BigInteger, Column, Integer, String, DateTime, Text, Boolean
 from core.database import Base
 from datetime import datetime
+
+
+class GroupMessage(Base):
+    """Public conversation only. No Telegram profiles or raw update payloads."""
+    __tablename__ = "assistant_group_messages"
+
+    chat_id = Column(BigInteger, primary_key=True)
+    message_id = Column(BigInteger, primary_key=True)
+    topic_id = Column(BigInteger, nullable=True)
+    reply_to = Column(BigInteger, nullable=True)
+    sent_at = Column(BigInteger, nullable=False)
+    revision = Column(BigInteger, nullable=False)
+    text = Column(Text, nullable=False)
+    pinned = Column(Boolean, nullable=False, default=False)
+    from_bot = Column(Boolean, nullable=False, default=False)
 
 
 class AssistantActionLog(Base):
