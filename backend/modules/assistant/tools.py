@@ -23,9 +23,12 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from config import GOOGLE_CALENDAR_ID
+from core.time import local_now
+from modules.assistant.context import title_details
 from modules.calendar.google_client import GoogleCalendarClient
 from modules.calendar.models import CalendarEvent
 from modules.calendar.services import CalendarService
+from modules.theater.routing import show_aliases
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +193,33 @@ ADD_INCOME = Tool(
 
 # ----------------------- CALENDAR ----------------------- #
 
+EVENT_TITLE_HELP = (
+    "Для показа достаточно названия из каталога без метки. Для репетиции — «Название [Реп]», "
+    "для внешнего показа — «Название [Спект]». Проект «Только календарь» — без меток."
+)
+
+
+def _prepare_event(db: Session, args: dict, ctx: dict) -> dict:
+    """Derive preview details from the catalog, never from model-supplied metadata."""
+    prepared = dict(args)
+    prepared.pop("_naming", None)
+    if args.get("title") is not None:
+        if not isinstance(args["title"], str):
+            raise HTTPException(400, "Укажите название строкой")
+        prepared["_naming"] = title_details(args["title"], show_aliases(db))
+    return prepared
+
+
+def _event_naming_preview(args: dict, preview: dict) -> dict:
+    naming = args.get("_naming")
+    if naming:
+        kind = {"performance": "Показ", "rehearsal": "Репетиция", "project": "Календарный проект"}
+        preview["lines"].append("В календаре: " + kind.get(naming["event_type"], "Прочее"))
+        if naming["naming_problem"]:
+            preview["warnings"].append(naming["naming_problem"])
+    return preview
+
+
 def _event_preview(args: dict) -> dict:
     title = args.get("title") or "—"
     start = args.get("start_time") or "—"
@@ -198,7 +228,7 @@ def _event_preview(args: dict) -> dict:
     lines = [f"Название: {title}", f"Начало: {start}", f"Конец: {end}"]
     if loc:
         lines.append(f"Место: {loc}")
-    return {"title": "Создать событие", "lines": lines, "warnings": []}
+    return _event_naming_preview(args, {"title": "Создать событие", "lines": lines, "warnings": []})
 
 
 def _event_update_preview(args: dict) -> dict:
@@ -214,11 +244,11 @@ def _event_update_preview(args: dict) -> dict:
         v = args.get(k)
         if v:
             changes.append(f"{label} → {v}")
-    return {
+    return _event_naming_preview(args, {
         "title": f"Обновить событие #{ev_id}",
         "lines": changes or ["без изменений"],
         "warnings": ["Изменение попадёт в Google Calendar всех участников"],
-    }
+    })
 
 
 def _google_client() -> Optional[GoogleCalendarClient]:
@@ -299,7 +329,7 @@ CREATE_EVENT = Tool(
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "Название события (например «Репетиция [Цианистый Калий]»)"},
+                    "title": {"type": "string", "description": EVENT_TITLE_HELP},
                     "start_time": {"type": "string", "description": "ISO 8601 (например 2026-07-20T19:00:00)"},
                     "end_time": {"type": "string", "description": "ISO 8601"},
                     "location": {"type": "string", "description": "Место, опционально"},
@@ -310,6 +340,7 @@ CREATE_EVENT = Tool(
         },
     },
     handler=_create_event_handler,
+    prepare=_prepare_event,
     preview_builder=_event_preview,
     safety_level="confirm",
 )
@@ -326,12 +357,12 @@ UPDATE_EVENT = Tool(
         "type": "function",
         "function": {
             "name": "update_event",
-            "description": "Обновить событие в календаре. Требует подтверждения.",
+            "description": "Обновить одно событие, включая отдельный повтор. Передавай только изменяемые поля. Требует подтверждения.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "event_id": {"type": "integer", "description": "ID события из CONTEXT.upcoming_events[i].id"},
-                    "title": {"type": "string"},
+                    "event_id": {"type": "integer", "description": "ID события из контекста или результата календарного инструмента"},
+                    "title": {"type": "string", "description": EVENT_TITLE_HELP},
                     "start_time": {"type": "string", "description": "ISO 8601"},
                     "end_time": {"type": "string", "description": "ISO 8601"},
                     "location": {"type": "string"},
@@ -342,6 +373,7 @@ UPDATE_EVENT = Tool(
         },
     },
     handler=_update_event_handler,
+    prepare=_prepare_event,
     preview_builder=_event_update_preview,
     safety_level="confirm",
 )
@@ -485,6 +517,48 @@ SEARCH_INCOME = Tool(
 )
 
 
+def _check_calendar_names(db: Session, args: dict, ctx: dict) -> dict:
+    """Check titles without advancing the watcher's state or sending alerts."""
+    aliases = show_aliases(db)
+    # Cloud.ru may send null for an omitted optional field. An empty string
+    # is different: it is an actual title that fails the naming check.
+    title = args.get("title")
+    if title is not None:
+        if not isinstance(title, str):
+            raise HTTPException(400, "Укажите название строкой")
+        return {"title": title, **title_details(title, aliases)}
+
+    events = db.query(CalendarEvent.id, CalendarEvent.title, CalendarEvent.start_time,
+                      CalendarEvent.recurring_event_id).filter(
+        CalendarEvent.is_cancelled.is_(False), CalendarEvent.end_time > local_now(),
+    ).order_by(CalendarEvent.start_time, CalendarEvent.id).all()
+    issues = []
+    by_title = {}
+    for event in events:
+        if event.title not in by_title:
+            by_title[event.title] = title_details(event.title, aliases)
+        details = by_title[event.title]
+        if details["naming_problem"]:
+            issues.append({"id": event.id, "title": event.title, "start": event.start_time.isoformat(),
+                           "recurring": bool(event.recurring_event_id), **details})
+    return {"checked": len(events), "issues": issues}
+
+
+CHECK_CALENDAR_NAMES = Tool(
+    name="check_calendar_names",
+    description="Проверить название или все актуальные события по правилам календаря.",
+    schema={"type": "function", "function": {
+        "name": "check_calendar_names",
+        "description": "Проверка нейминга по каталогу. Без title проверяет все текущие и будущие события в базе. Ничего не меняет.",
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string", "description": "Одно название как есть, даже без меток. Для проверки всего расписания опусти."},
+        }, "additionalProperties": False},
+    }},
+    handler=_check_calendar_names,
+    safety_level="read",
+)
+
+
 def _get_events_in_range_handler(db: Session, args: dict, ctx: dict) -> dict:
     from_iso = args.get("from_date")
     to_iso = args.get("to_date")
@@ -502,21 +576,29 @@ def _get_events_in_range_handler(db: Session, args: dict, ctx: dict) -> dict:
         CalendarEvent.start_time < end,
         CalendarEvent.is_cancelled == False,  # noqa
     )
+    q = q.order_by(CalendarEvent.start_time, CalendarEvent.id)
     if title_q:
-        from sqlalchemy import func
-        q = q.filter(func.lower(CalendarEvent.title).like(f"%{title_q}%"))
-    rows = q.order_by(CalendarEvent.start_time).limit(100).all()
+        # SQLite lower() only handles ASCII by default.
+        from itertools import islice
+        rows = list(islice((e for e in q.yield_per(100) if title_q in (e.title or "").lower()), 101))
+    else:
+        rows = q.limit(101).all()
+    aliases = show_aliases(db)
     return {
-        "count": len(rows),
+        "count": min(len(rows), 100),
+        "truncated": len(rows) > 100,
         "events": [
             {
                 "id": e.id,
                 "title": e.title,
+                **title_details(e.title, aliases),
+                "recurring": bool(e.recurring_event_id),
+                "all_day": bool(e.is_all_day),
                 "start": e.start_time.isoformat(),
                 "end": e.end_time.isoformat() if e.end_time else None,
                 "location": e.location,
             }
-            for e in rows
+            for e in rows[:100]
         ],
     }
 
@@ -572,7 +654,7 @@ GET_SHOW_CAST = Tool(
     name="get_show_cast",
     description=(
         "Получить состав конкретного спектакля из Google Sheets. Названия "
-        "спектаклей — в CONTEXT.shows. Используй, когда спрашивают «кто "
+        "спектаклей — в CONTEXT.cast_names. Используй, когда спрашивают «кто "
         "играет в X», «состав Урода»."
     ),
     schema={
@@ -583,7 +665,7 @@ GET_SHOW_CAST = Tool(
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "show_name": {"type": "string", "description": "Точное название спектакля из CONTEXT.shows"},
+                    "show_name": {"type": "string", "description": "Точное название спектакля из CONTEXT.cast_names"},
                 },
                 "required": ["show_name"],
             },
@@ -693,10 +775,9 @@ async def _create_availability_campaign_handler(db: Session, args: dict, ctx: di
 CREATE_AVAILABILITY_CAMPAIGN = Tool(
     name="create_availability_campaign",
     description=(
-        "Запустить ежемесячный опрос о свободных датах на следующий месяц. "
-        "show_names — список спектаклей из CONTEXT.shows (обычно те что «в "
-        "работе»). event_ids — даты из CONTEXT.upcoming_events (или получи "
-        "полный список через get_events_in_range на следующий месяц). "
+        "Запустить опрос о свободных датах на выбранный месяц. "
+        "show_names — список спектаклей из CONTEXT.shows_with_chat. "
+        "Для дат репетиций получи события через get_events_in_range за выбранный месяц. "
         "Ответы на дату общие со всеми опросами. Опросы отправятся в настроенные чаты выбранных спектаклей; история сохраняется."
     ),
     schema={
@@ -710,7 +791,7 @@ CREATE_AVAILABILITY_CAMPAIGN = Tool(
                     "show_names": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Список названий спектаклей из CONTEXT.shows",
+                        "description": "Список названий спектаклей из CONTEXT.shows_with_chat",
                     },
                     "event_ids": {
                         "type": "array",
@@ -901,7 +982,7 @@ TOOLS: dict[str, Tool] = {
         CREATE_ATTENDANCE_POLL, STOP_POLL, CREATE_AVAILABILITY_CAMPAIGN,
         PING_NON_VOTERS, UPDATE_SETTINGS, UPLOAD_AFISHA, REBUILD_CALENDAR_LINKS,
         # read, исполняются сразу
-        SEARCH_EXPENSES, SEARCH_INCOME, GET_EVENTS_IN_RANGE, GET_SHOW_CAST,
+        SEARCH_EXPENSES, SEARCH_INCOME, GET_EVENTS_IN_RANGE, CHECK_CALENDAR_NAMES, GET_SHOW_CAST,
     ]
 }
 

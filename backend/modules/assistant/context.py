@@ -32,7 +32,11 @@ from config import (
     GOOGLE_SHEETS_ID,
 )
 from modules.calendar.models import CalendarEvent
+from modules.calendar.classification import classify_event
+from modules.calendar.watcher import naming_problem
 from modules.notifications.models import NotificationSetting
+from modules.theater.routing import match_show, show_aliases
+from modules.theater.services import normalize_name
 
 logger = logging.getLogger(__name__)
 
@@ -77,17 +81,28 @@ def _sheets_client():
         return None
 
 
-def _collect_upcoming_events(db: Session, days: int = 14, limit: int = 20) -> list[dict]:
+def title_details(title: str, aliases: dict) -> dict:
+    """Use the calendar's title rules, independently of any manual poll override."""
+    title = title or ""
+    show = match_show(title, aliases)
+    return {
+        "event_type": classify_event(title, aliases)["event_type"],
+        "show_name": show.name if show else None,
+        "naming_problem": naming_problem(title, aliases),
+    }
+
+
+def _collect_upcoming_events(db: Session, aliases: dict, days: int = 14, limit: int = 20) -> list[dict]:
     now = local_now()
     horizon = now + timedelta(days=days)
     events = (
         db.query(CalendarEvent)
         .filter(
-            CalendarEvent.start_time >= now,
+            CalendarEvent.end_time > now,
             CalendarEvent.start_time <= horizon,
             CalendarEvent.is_cancelled == False,  # noqa: E712
         )
-        .order_by(CalendarEvent.start_time)
+        .order_by(CalendarEvent.start_time, CalendarEvent.id)
         .limit(limit)
         .all()
     )
@@ -95,6 +110,9 @@ def _collect_upcoming_events(db: Session, days: int = 14, limit: int = 20) -> li
         {
             "id": e.id,
             "title": e.title,
+            **title_details(e.title, aliases),
+            "recurring": bool(e.recurring_event_id),
+            "all_day": bool(e.is_all_day),
             "start": _fmt_dt_ru(e.start_time),
             "start_iso": e.start_time.isoformat(),
             "end": e.end_time.strftime("%H:%M") if e.end_time else None,
@@ -341,15 +359,12 @@ def build_context(
     sc = _sheets_client()
     sheets = _sheets_snapshot(sc)
     actor_mapping = sheets["actor_mapping"]
-    from modules.theater.routing import show_aliases
-    from modules.theater.services import normalize_name
     aliases = show_aliases(db)
     names = {show.name for show in aliases.values() if not show.calendar_only}
-    names.update(aliases[normalize_name(name)].name if normalize_name(name) in aliases else name
-                 for name in sheets.get('shows', [])
-                 if normalize_name(name) not in aliases or not aliases[normalize_name(name)].calendar_only)
+    cast_names = [name for name in sheets["shows"]
+                  if not getattr(aliases.get(normalize_name(name)), "calendar_only", False)]
 
-    upcoming = _collect_upcoming_events(db)
+    upcoming = _collect_upcoming_events(db, aliases)
     recent_exp, recent_inc = _collect_recent_transactions(db)
     stats = _expense_stats_30d(db)
     settings = _collect_settings(db)
@@ -366,6 +381,11 @@ def build_context(
         "projects": FINANCE_PROJECTS,
         "expense_types": FINANCE_EXPENSE_TYPES,
         "shows": sorted(names),
+        "cast_names": sorted(cast_names),
+        "show_aliases": {key: show.name for key, show in aliases.items()
+                         if key != normalize_name(show.name)},
+        "shows_with_chat": sorted({show.name for show in aliases.values()
+                                   if show.telegram_chat_id and not show.calendar_only}),
         "calendar_projects": sorted({show.name for show in aliases.values() if show.calendar_only}),
         "actors": [{"name": name, "username": u} for u, name in actor_mapping.items()],
         "upcoming_events": upcoming,

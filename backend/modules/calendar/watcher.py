@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 def naming_problem(title, aliases):
     title = title or ''
     if not title.strip():
-        return 'У события нет названия. Укажите название и тип: «Название [Реп]» или «Название [Спект]». Для обычного события достаточно понятного названия.'
+        return 'У события нет названия. Для показа достаточно названия спектакля из каталога, для репетиции укажите «Название [Реп]». Для обычного события достаточно понятного названия.'
     show = match_show(title, aliases)
     if show and show.calendar_only:
         if ' '.join(title.split()).casefold() != show.name.casefold():
@@ -33,12 +33,11 @@ def naming_problem(title, aliases):
     explicit.update(EVENT_TYPES[m.group().casefold()] for m in TYPE_WORD.finditer(BRACKETS.sub(' ', title)))
     if len(explicit) > 1:
         return 'В названии одновременно указаны репетиция и спектакль. Оставьте один тип: «Название [Реп]» или «Название [Спект]».'
-    show = match_show(title, aliases)
     kind = classify_event(title, aliases)['event_type']
     # A known show without a type marker is a valid performance, just as in
     # the calendar classifier. Only rehearsals require a rehearsal marker.
     if kind == 'rehearsal' and not show:
-        return 'Не удалось однозначно определить спектакль. Укажите ровно одно название из «Спектакли и чаты»: «Название [Реп]». Проверьте опечатки или добавьте название/псевдоним в каталог.'
+        return 'Не удалось однозначно определить спектакль. Проверьте написание и укажите в событии ровно один спектакль из «Спектакли и чаты», например «Название [Реп]».'
     return None
 
 
