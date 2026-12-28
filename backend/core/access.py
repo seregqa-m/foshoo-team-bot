@@ -224,9 +224,10 @@ async def _authorize_api(request: Request):
     can_finance = admin or bool(legacy_cache and legacy_cache[0] > time.monotonic() and legacy_cache[1])
     if financial and not can_finance:
         raise HTTPException(403, 'Финансовый раздел доступен участникам с отдельным доступом')
-    # The assistant can expose financial context and execute financial tools.
-    if path.startswith('/api/assistant') and not can_finance:
-        raise HTTPException(403, 'Ассистент недоступен с групповым доступом')
+    # All current confirmations are financial or administrative. Recheck
+    # permission even for a token issued before the member lost access.
+    if path == '/api/assistant/execute' and not can_finance:
+        raise HTTPException(403, 'Нет доступа к выполнению этого действия')
     member_writes = {
         "/api/finance/expense", "/api/finance/income",
         "/api/assistant/chat", "/api/assistant/execute",

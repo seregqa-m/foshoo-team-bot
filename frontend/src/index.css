@@ -455,7 +455,7 @@ body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 80px);
+  min-height: calc(100vh - 136px);
 }
 
 .assistant-landing {
@@ -614,6 +614,14 @@ body {
   border-bottom-left-radius: 4px;
 }
 
+.chat-resource {
+  display: block;
+  padding: 8px 0 4px;
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
 .chat-bubble--error {
   background: #fdecec;
   color: var(--danger);
@@ -721,42 +729,54 @@ body {
 .action-preview--failed { border-color: var(--danger); }
 .action-preview--cancelled { opacity: 0.6; }
 
-/* Settings gear + overlay */
-.assistant-gear {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 36px;
-  height: 36px;
+/* Resources and admin settings */
+.app-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.content--assistant .app-tools { margin: 12px 0 0; }
+.app-tools > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 7px;
+  padding: 0 12px;
   border: none;
-  background: transparent;
-  font-size: 20px;
-  cursor: pointer;
-  opacity: 0.6;
-  z-index: 5;
-  border-radius: 50%;
-  transition: background 0.15s, opacity 0.15s;
-}
-
-.assistant-gear:hover, .assistant-gear:active {
   background: var(--card-bg);
-  opacity: 1;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 12px;
 }
+.app-tools > button span, .app-tools > button[aria-label] { font-size: 19px; }
+.app-tools > button:active { background: var(--border); }
 
 .settings-overlay {
   position: fixed;
+  margin: 0;
+  border: none;
+  color: var(--text);
   top: 0;
   left: 50%;
   transform: translateX(-50%);
   width: 100%;
   max-width: 480px;
   height: 100vh;
+  height: 100dvh;
+  max-height: 100%;
   background: var(--bg);
   z-index: 200;
-  display: flex;
   flex-direction: column;
   animation: slide-up 0.2s ease-out;
 }
+.settings-overlay[open] { display: flex; }
+.settings-overlay::backdrop { background: #0004; }
 
 @keyframes slide-up {
   from { transform: translate(-50%, 20px); opacity: 0; }

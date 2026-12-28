@@ -1,4 +1,6 @@
+import json
 import os
+import tempfile
 import unittest
 from datetime import date, datetime
 from types import SimpleNamespace as NS
@@ -285,6 +287,28 @@ class GroupParticipantsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.query(ChatParticipant).count(), 1)
         self.assertEqual(self.db.query(DayAnswer).count(), 0)
 
+    async def test_group_only_assistant_access_does_not_grant_finance_or_old_confirmations(self):
+        from modules.assistant.router import MEMBER_HINTS
+        from modules.assistant.services import ChatResult
+        with patch('core.access.verify_init_data', return_value=access.TelegramUser(42)), \
+             patch.object(main.bot, 'get_chat_member', AsyncMock(return_value=NS(status='member'))) as member, \
+             patch('main.RECOVERY_MODE', False), patch('modules.assistant.router.ASSISTANT_ENABLED', True), \
+             patch('modules.assistant.router._LAST_REQUEST_AT', {}), \
+             patch('modules.assistant.router.AssistantService.chat', AsyncMock(return_value=ChatResult(reply='Привет'))) as chat:
+            client = TestClient(main.app)
+            self.addCleanup(client.close)
+            hints = client.get('/api/assistant/hints')
+            self.assertEqual(hints.status_code, 200)
+            self.assertTrue(set(hints.json()['hints']) <= set(MEMBER_HINTS))
+            payload = {'user_id': 42, 'message': 'Привет', 'can_finance': True, 'is_admin': True}
+            self.assertEqual(client.post('/api/assistant/chat', json=payload).status_code, 200)
+            self.assertFalse(chat.await_args.kwargs['can_finance'])
+            self.assertFalse(chat.await_args.kwargs['is_admin'])
+            self.assertEqual(client.post('/api/assistant/execute', json={'user_id': 42, 'action_token': 'old'}).status_code, 403)
+            member.return_value = NS(status='left')
+            self.assertEqual(client.post('/api/assistant/chat', json=payload).status_code, 403)
+            chat.assert_awaited_once()
+
     async def test_members_cannot_read_finance_or_change_admin_settings(self):
         with patch('core.access.verify_init_data', return_value=access.TelegramUser(42)), \
              patch.object(main.bot, 'get_chat_member', AsyncMock(return_value=NS(status='member'))), \
@@ -299,6 +323,29 @@ class GroupParticipantsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.get('/api/finance/reimbursements').status_code, 403)
             self.assertEqual(client.get('/api/admin/theater').status_code, 403)
             self.assertEqual(client.post('/api/calendar/events').status_code, 403)
+
+    async def test_guest_list_comes_from_visible_resources_without_finance(self):
+        link = {'label': 'Списки на вход', 'url': 'https://example.test/guests'}
+        items = [link, {'label': 'Таблицы (финансы, составы)', 'url': 'https://example.test/legacy'},
+                 {'label': 'Отчёт', 'requires_finance': True, 'url': 'https://example.test/report'}]
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf8') as config, \
+             patch('links_router.LINKS_FILE', config.name), \
+             patch('core.access.verify_init_data', return_value=access.TelegramUser(42)), \
+             patch.object(main.bot, 'get_chat_member', AsyncMock(return_value=NS(status='member'))), \
+             patch('main.RECOVERY_MODE', False), patch('modules.assistant.router.ASSISTANT_ENABLED', True), \
+             patch('modules.assistant.router._LAST_REQUEST_AT', {}), \
+             patch('modules.assistant.services.get_llm_client') as llm:
+            json.dump({'blocks': [{'items': items}]}, config)
+            config.flush()
+            client = TestClient(main.app)
+            self.addCleanup(client.close)
+            self.assertEqual(client.get('/api/links').json()['blocks'][0]['items'], [link])
+            result = client.post('/api/assistant/chat', json={'user_id': 42, 'message': 'пришли ссылку на список гостей'})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()['resource_links'], [link])
+            llm.assert_not_called()
+            with patch('core.access.is_super_admin', AsyncMock(return_value=True)):
+                self.assertEqual(client.get('/api/links').json()['blocks'][0]['items'], items)
 
 
 if __name__ == '__main__':

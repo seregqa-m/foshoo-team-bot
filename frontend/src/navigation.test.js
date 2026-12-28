@@ -5,7 +5,7 @@ test('availability link opens the personal calendar without expanding planning',
   expect(getInitialTab(tg, '')).toBe('availability');
   expect(getInitialPlanningMonth(tg, '')).toBe('');
   expect(getInitialTab({}, '?tgWebAppStartParam=availability')).toBe('availability');
-  expect(getInitialTab({}, '?tgWebAppStartParam=planning_2027-01')).toBe('availability');
+  expect(getInitialTab({}, '?tgWebAppStartParam=planning_2027-01')).toBe('planning');
   expect(getInitialTab({}, '?tgWebAppStartParam=availability_invalid')).toBe('calendar');
 });
 

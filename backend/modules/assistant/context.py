@@ -346,25 +346,41 @@ def build_context(
     *,
     user_id: Optional[int] = None,
     username: str = "",
+    can_finance: bool = False,
 ) -> dict[str, Any]:
     """
     Компактный snapshot состояния приложения. Внешние вызовы (Sheets) —
     через TTL-кеш; при недоступности возвращаем то что есть, ошибок наружу
     не пробрасываем.
     """
-    now_utc = datetime.utcnow()
     now_msk = local_now()
     today_ru = format_date(now_msk, "EEEE, d MMMM y", locale="ru_RU")
 
     sc = _sheets_client()
-    sheets = _sheets_snapshot(sc)
-    actor_mapping = sheets["actor_mapping"]
+    # Do not fetch a balance or member directory for a calendar-only question
+    # from someone without the separate finance entitlement.
+    sheets = _sheets_snapshot(sc) if can_finance else {
+        "shows": (_cached_sheets("shows", sc.get_show_names) or []) if sc else [],
+    }
     aliases = show_aliases(db)
     names = {show.name for show in aliases.values() if not show.calendar_only}
     cast_names = [name for name in sheets["shows"]
                   if not getattr(aliases.get(normalize_name(name)), "calendar_only", False)]
 
-    upcoming = _collect_upcoming_events(db, aliases)
+    calendar = {
+        "now_msk": now_msk.strftime("%Y-%m-%d %H:%M"),
+        "today": today_ru,
+        "shows": sorted(names),
+        "cast_names": sorted(cast_names),
+        "show_aliases": {key: show.name for key, show in aliases.items()
+                         if key != normalize_name(show.name)},
+        "calendar_projects": sorted({show.name for show in aliases.values() if show.calendar_only}),
+        "upcoming_events": _collect_upcoming_events(db, aliases),
+    }
+    if not can_finance:
+        return calendar
+
+    actor_mapping = sheets["actor_mapping"]
     recent_exp, recent_inc = _collect_recent_transactions(db)
     stats = _expense_stats_30d(db)
     settings = _collect_settings(db)
@@ -373,22 +389,15 @@ def build_context(
     availability_campaign = _collect_availability_campaign(db, actor_mapping)
 
     return {
-        "now_msk": now_msk.strftime("%Y-%m-%d %H:%M"),
-        "today": today_ru,
+        **calendar,
         "balance_rub": sheets.get("balance"),
         "current_user": current_user,
         "settings": settings,
         "projects": FINANCE_PROJECTS,
         "expense_types": FINANCE_EXPENSE_TYPES,
-        "shows": sorted(names),
-        "cast_names": sorted(cast_names),
-        "show_aliases": {key: show.name for key, show in aliases.items()
-                         if key != normalize_name(show.name)},
         "shows_with_chat": sorted({show.name for show in aliases.values()
                                    if show.telegram_chat_id and not show.calendar_only}),
-        "calendar_projects": sorted({show.name for show in aliases.values() if show.calendar_only}),
         "actors": [{"name": name, "username": u} for u, name in actor_mapping.items()],
-        "upcoming_events": upcoming,
         "active_polls": active_polls,
         "availability_campaign": availability_campaign,
         "recent_expenses": recent_exp,

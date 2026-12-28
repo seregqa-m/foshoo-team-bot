@@ -2,11 +2,12 @@ import React, { useEffect, useState } from 'react';
 import client from '../api/client';
 import './PlanningView.css';
 import AvailabilitySection from './AvailabilitySection';
+import AfishaUpload from './AfishaUpload';
 import RepertoirePlan from './RepertoirePlan';
 
 import CastDialog, { AttendanceSummary, STATUS } from './CastDialog';
 
-export default function PlanningView({ onClose, closeLabel = '← К расписанию', dataVersion = 0, initialMonth = '', userId, isAdmin = false, isSuperAdmin = false }) {
+export default function PlanningView({ dataVersion = 0, initialMonth = '', onMonthChange, userId, isAdmin = false, isSuperAdmin = false }) {
   const [showNames, setShowNames] = useState([]);
   useEffect(() => {
     if (!isAdmin) return;
@@ -49,7 +50,7 @@ export default function PlanningView({ onClose, closeLabel = '← К распи�
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [month, revision, dataVersion]);
-  const changeMonth = value => { if (value) { setMonth(value); setSuccess(''); } };
+  const changeMonth = value => { if (value) { setMonth(value); onMonthChange?.(value); setSuccess(''); } };
   const move = offset => {
     const [y, m] = (month || data.month).split('-').map(Number);
     const next = new Date(y, m - 1 + offset, 1);
@@ -64,12 +65,16 @@ export default function PlanningView({ onClose, closeLabel = '← К распи�
   };
   return (
     <div className="planning-view">
-      <button className="btn btn-secondary" onClick={onClose}>{closeLabel}</button>
+      <h1>Афиша</h1>
+      {isAdmin && <details className="planning-upload">
+        <summary>Обновить афишу на сайте</summary>
+        <AfishaUpload />
+      </details>}
       {isAdmin && <details className="planning-polls">
         <summary>Отправленные опросы и пинг неответивших</summary>
         <AvailabilitySection showNames={showNames} />
       </details>}
-      <h1>Планирование составов</h1>
+      <h2>Планирование составов</h2>
       <p className="planning-note">Сравните даты и спектакли. Нажмите на ячейку, чтобы посмотреть роли и доступность исполнителей.{isAdmin && ' Администратор может выбрать состав и назначить спектакль.'}</p>
       <div className="planning-toolbar">
         <button className="btn btn-secondary" aria-label="Предыдущий месяц планирования" disabled={!(month || data?.month)} onClick={() => move(-1)}>‹</button>

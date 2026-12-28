@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); jest.clearAllMocks(); });
 const open = async () => {
-  await act(async () => root.render(<PlanningView onClose={() => {}} isAdmin />));
+  await act(async () => root.render(<PlanningView isAdmin />));
   await act(async () => container.querySelector('.planning-cell').click());
 };
 
@@ -31,6 +31,22 @@ const repertoireFixture = () => ({ month: plan.month, search_id: 'search', finge
     timezone: 'Europe/Moscow', checked_at: '2028-09-01T00:00:00Z', variants: [{ id: 'one', count: 1, missing: [],
       load_warnings: [], spread_warnings: [], spread_score: 0,
       entries: [{ key: '1', name: 'Урод', date: '2028-10-01', cast: { Летте: 'Анна' }, fixed: false }] }] });
+
+test('site upload is the first collapsible block for admins only and requires confirmation', async () => {
+  await act(async () => root.render(<PlanningView />));
+  expect(container.querySelector('input[type="file"]')).toBeNull();
+  await act(async () => root.render(<PlanningView isAdmin />));
+  const block = container.querySelector('.planning-view > details');
+  expect(block.querySelector('summary').textContent).toBe('Обновить афишу на сайте');
+  expect(block.open).toBe(false);
+  act(() => block.querySelector('summary').click());
+  const input = block.querySelector('input[type="file"]');
+  act(() => Simulate.change(input, { target: { files: [new File(['test'], 'poster.pdf')] } }));
+  expect(block.textContent).toContain('Обновить афишу?');
+  expect(block.textContent).toContain('poster.pdf');
+  act(() => button('Отмена').click());
+  expect(block.textContent).not.toContain('poster.pdf');
+});
 
 test('default-month sharing preview survives the refresh triggered by a successful POST', async () => {
   const repertoire = repertoireFixture();
@@ -52,7 +68,7 @@ test('default-month sharing preview survives the refresh triggered by a successf
 
 test('loads the linked month immediately and lets the user change it', async () => {
   plan.month = '2026-12';
-  await act(async () => root.render(<PlanningView onClose={() => {}} initialMonth="2026-12" />));
+  await act(async () => root.render(<PlanningView initialMonth="2026-12" />));
   expect(client.get).toHaveBeenCalledTimes(1);
   expect(client.get).toHaveBeenCalledWith('/api/planning', { params: { month: '2026-12' } });
   expect(container.querySelector('input[type="month"]').value).toBe('2026-12');
@@ -73,7 +89,7 @@ test('repertoire publication is available to superadmins through the parent view
 test('uses the server default month and marks today in the planning timezone at the UTC month boundary', async () => {
   const clock = jest.spyOn(Date, 'now').mockReturnValue(new Date('2028-09-30T21:05:00Z').getTime());
   try {
-    await act(async () => root.render(<PlanningView onClose={() => {}} />));
+    await act(async () => root.render(<PlanningView />));
     expect(client.get).toHaveBeenCalledWith('/api/planning', undefined);
     expect(container.querySelector('input[type="month"]').value).toBe('2028-10');
     expect(container.querySelector('[aria-current="date"]').textContent).toContain('Сегодня1 окт 2028');
@@ -95,7 +111,8 @@ test('shows role coverage and submits the chosen cast, time, location and review
   expect(polls.open).toBe(false);
   expect(polls.querySelector('summary').textContent).toBe('Отправленные опросы и пинг неответивших');
   expect(polls.contains(button('Запустить опрос'))).toBe(true);
-  expect(polls.compareDocumentPosition(container.querySelector('h1')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(container.querySelector('h1').textContent).toBe('Афиша');
+  expect(polls.compareDocumentPosition(container.querySelector('h2')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(container.textContent).toContain('2/2');
   expect(container.querySelector('[aria-label="Исполнитель: Летте"]').value).toBe('Борис');
   const place = container.querySelector('input[placeholder="Зал или адрес"]');
@@ -136,7 +153,7 @@ test('unfinished save restores its exact payload instead of creating a different
 
 test('failed source read is an error rather than an empty available cast', async () => {
   client.get.mockRejectedValue(new Error('offline'));
-  await act(async () => root.render(<PlanningView onClose={() => {}} />));
+  await act(async () => root.render(<PlanningView />));
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
   expect(container.querySelector('.planning-cell')).toBeNull();
 });
@@ -156,7 +173,7 @@ test('attendance is visible without roles but cannot bypass cast assignment requ
 
 test.each([false, true])('members can inspect roles and answers but cannot assign or resume (pending: %s)', async pending => {
   if (pending) plan.slots[0].operation = { status: 'calendar_created', show_name: 'Урод', cast: { Летте: 'Борис', Фанни: 'Анна' }, start_time: '2028-10-01T18:00:00+03:00', end_time: '2028-10-01T20:00:00+03:00', location: 'Зал' };
-  await act(async () => root.render(<PlanningView onClose={() => {}} initialMonth="2028-10" />));
+  await act(async () => root.render(<PlanningView initialMonth="2028-10" />));
   expect(container.querySelector('.planning-polls')).toBeNull();
   expect(client.get).not.toHaveBeenCalledWith('/api/availability/campaigns');
   await act(async () => container.querySelector('.planning-cell').click());
@@ -171,7 +188,7 @@ test.each([false, true])('members can inspect roles and answers but cannot assig
 test('losing admin access removes assignment controls in an already open dialog', async () => {
   await open();
   expect(button('Назначить спектакль')).toBeDefined();
-  await act(async () => root.render(<PlanningView onClose={() => {}} isAdmin={false} />));
+  await act(async () => root.render(<PlanningView isAdmin={false} />));
   expect(container.querySelector('[role="dialog"]')).not.toBeNull();
   expect(button('Назначить спектакль')).toBeUndefined();
   expect(container.querySelector('form')).toBeNull();

@@ -120,7 +120,7 @@ class AssistantCalendarTests(unittest.IsolatedAsyncioTestCase):
         self.db.commit()
         sheets = {"balance": None, "actor_mapping": {}, "shows": ["Вдовы", "УРОД", "Архив"]}
         with patch("modules.assistant.context._sheets_snapshot", return_value=sheets):
-            ctx = build_context(self.db)
+            ctx = build_context(self.db, can_finance=True)
         self.assertEqual(ctx["shows"], ["Микрополь", "Урод"])
         self.assertEqual(ctx["cast_names"], ["Архив", "УРОД"])
         self.assertEqual(ctx["shows_with_chat"], ["Микрополь"])
@@ -132,6 +132,63 @@ class AssistantCalendarTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event["show_name"], "Микрополь")
             self.assertEqual(event["event_type"], "performance")
             self.assertIsNone(event["naming_problem"])
+
+    async def test_member_gets_calendar_and_cast_tools_without_financial_context_or_actions(self):
+        self.enterContext(patch("links_router.LINKS_FILE", "/missing"))
+        model = AsyncMock()
+        service = AssistantService(self.db, model)
+        with patch("modules.assistant.context._sheets_snapshot") as sheets, \
+                patch("modules.assistant.context._collect_recent_transactions") as payments, \
+                patch("modules.assistant.context._expense_stats_30d") as stats, \
+                patch("modules.assistant.services._run_tool") as run:
+            for name in ("search_expenses", "search_income", "add_expense", "add_income", "create_event"):
+                model.chat.return_value = LLMResponse(tool_calls=[ToolCall("test", name, {})])
+                result = await service.chat(user_id=42, message="Проверка")
+                self.assertIsNone(result.pending_action)
+                self.assertEqual({schema["function"]["name"] for schema in model.chat.await_args.kwargs["tools"]},
+                                 {"get_events_in_range", "check_calendar_names", "get_show_cast"})
+                prompt = model.chat.await_args.args[0][0].text
+                self.assertIn("upcoming_events", prompt)
+                for field in ("balance_rub", "recent_expenses", "recent_incomes", "expense_stats_30d", "actor_mapping"):
+                    self.assertNotIn(field, prompt)
+            run.assert_not_called()
+            sheets.assert_not_called()
+            payments.assert_not_called()
+            stats.assert_not_called()
+
+    async def test_resource_uses_catalog_url_only_and_does_not_send_it_to_model(self):
+        model = AsyncMock()
+        model.chat.return_value = LLMResponse(tool_calls=[ToolCall("test", "get_resource_links", {
+            "labels": ["Отзывы", "Чужая ссылка"], "url": "https://fake.example/",
+        })])
+        link = {"label": "Отзывы", "url": "https://resources.example/reviews"}
+        with patch("modules.assistant.resources.load_links", return_value={"blocks": [{"items": [link]}]}):
+            result = await AssistantService(self.db, model).chat(user_id=42, message="Дай ссылку на отзывы")
+        self.assertEqual(result.resource_links, [link])
+        model.chat.assert_awaited_once()
+        self.assertIn("Отзывы", str(model.chat.await_args.kwargs["tools"]))
+        self.assertNotIn(link["url"], str(model.chat.await_args))
+
+    async def test_missing_guest_link_does_not_fall_back_to_another_sheet(self):
+        model = AsyncMock()
+        with patch("modules.assistant.services.resource_catalog", return_value=[
+            {"label": "Таблицы (финансы, составы)", "url": "https://example.test/other"},
+        ]):
+            result = await AssistantService(self.db, model).chat(
+                user_id=42, message="Пришли ссылку на список гостей", is_admin=True)
+        self.assertFalse(result.resource_links)
+        self.assertIn("нет ссылки", result.reply)
+        model.chat.assert_not_awaited()
+
+    async def test_finance_member_still_has_finance_tools_but_no_admin_tools(self):
+        model = AsyncMock()
+        model.chat.return_value = LLMResponse(text="Готово")
+        await AssistantService(self.db, model).chat(user_id=42, message="Проверка", can_finance=True)
+        tools = {schema["function"]["name"] for schema in model.chat.await_args.kwargs["tools"]}
+        self.assertIn("search_expenses", tools)
+        self.assertIn("add_income", tools)
+        self.assertNotIn("create_event", tools)
+        self.assertIn("balance_rub", model.chat.await_args.args[0][0].text)
 
     async def test_old_answer_is_followed_by_current_tool_verdict_without_write(self):
         model = AsyncMock()

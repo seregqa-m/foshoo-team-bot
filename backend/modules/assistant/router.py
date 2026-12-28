@@ -44,22 +44,28 @@ def _throttle(user_id: int) -> None:
     _LAST_REQUEST_AT[user_id] = now
 
 
-HINTS_POOL = [
-    "Что у нас с копилкой?",
+MEMBER_HINTS = [
     "Когда следующее занятие?",
+    "Пришли ссылку на афишу на сайте",
     "Кто в составе спектакля?",
+    "Что умеет это приложение?",
+    "Где посмотреть афишу?",
+    "Как отметить свободные даты?",
+    "Какие спектакли в этом месяце?",
+]
+FINANCE_HINTS = [
+    "Что у нас с копилкой?",
     "Вчера потратил 500 на реквизит",
     "Добавь 3000 на костюмы для Урода",
+    "Как записать доход от продажи билетов?",
+    "Как посмотреть свои траты?",
+]
+ADMIN_HINTS = [
     "Перенеси репетицию с воскресенья на пятницу 20:00",
     "Добавь репетицию [Цианистый Калий] в субботу 19:00-22:00",
     "Кто ещё не отметил свободные даты?",
-    "Как записать доход от продажи билетов?",
     "Какие сейчас настройки авто-опросов?",
-    "Что умеет это приложение?",
-    "Где посмотреть расписание?",
-    "Как посмотреть свои траты?",
     "Как поменять состав спектакля?",
-    "Как отметить свободные даты?",
 ]
 
 
@@ -82,8 +88,14 @@ class PendingActionOut(BaseModel):
     preview: dict[str, Any]
 
 
+class ResourceLink(BaseModel):
+    label: str
+    url: str
+
+
 class ChatResponse(BaseModel):
     reply: str
+    resource_links: Optional[List[ResourceLink]] = None
     session_id: Optional[str] = None
     pending_action: Optional[PendingActionOut] = None
     input_tokens: Optional[int] = None
@@ -102,8 +114,13 @@ class ExecuteResponse(BaseModel):
 
 
 @router.get("/hints")
-async def get_hints():
-    return {"hints": random.sample(HINTS_POOL, k=min(4, len(HINTS_POOL)))}
+async def get_hints(request: Request):
+    pool = list(MEMBER_HINTS)
+    if request.state.can_finance:
+        pool.extend(FINANCE_HINTS)
+    if request.state.is_admin:
+        pool.extend(ADMIN_HINTS)
+    return {"hints": random.sample(pool, k=4)}
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -125,6 +142,7 @@ async def chat(request: ChatRequest, http_request: Request, db: Session = Depend
             message=request.message,
             history=[h.dict() for h in request.history],
             is_admin=http_request.state.is_admin,
+            can_finance=http_request.state.can_finance,
         )
     except LLMConfigurationError as e:
         raise HTTPException(status_code=503, detail=str(e))
@@ -141,6 +159,7 @@ async def chat(request: ChatRequest, http_request: Request, db: Session = Depend
         )
     return ChatResponse(
         reply=result.reply,
+        resource_links=result.resource_links,
         session_id=request.session_id,
         pending_action=pending,
         input_tokens=result.input_tokens,

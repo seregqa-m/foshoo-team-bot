@@ -6,6 +6,7 @@
       "items": [
         {
           "label": "Таблицы (финансы, составы)",
+          "requires_finance": true,
           "url": "https://docs.google.com/spreadsheets/d/XXXXXXXX"
         },
         {

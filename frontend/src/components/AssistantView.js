@@ -1,16 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { openUrl } from './openUrl';
 import CalendarLinksResult from './CalendarLinksResult';
 import { assistantApi, uploadAfisha } from '../api/client';
 
 const AFISHA_SITE_URL = 'https://foshoo-theatre.ru/afisha';
-
-function openUrl(url) {
-  if (window.Telegram?.WebApp?.openLink) {
-    window.Telegram.WebApp.openLink(url);
-  } else {
-    window.open(url, '_blank', 'noreferrer');
-  }
-}
 
 function useSessionId() {
   const [sid] = useState(() => {
@@ -128,34 +121,12 @@ function ActionPreviewCard({ preview, toolName, state, onConfirm, onCancel, onAf
   );
 }
 
-function SettingsOverlay({ open, onClose, children }) {
-  useEffect(() => {
-    if (!open) return undefined;
-    const onEsc = (e) => {
-      if (e.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onEsc);
-    return () => document.removeEventListener('keydown', onEsc);
-  }, [open, onClose]);
-  if (!open) return null;
-  return (
-    <div className="settings-overlay">
-      <div className="settings-overlay__header">
-        <button className="settings-overlay__back" onClick={onClose} aria-label="Назад">←</button>
-        <div className="settings-overlay__title">Настройки</div>
-      </div>
-      <div className="settings-overlay__body">{children}</div>
-    </div>
-  );
-}
-
-export default function AssistantView({ userId, username, renderSettings, active = true }) {
+export default function AssistantView({ userId, username, active = true, canFinance = false }) {
   const sessionId = useSessionId();
   const [messages, setMessages] = useState([]); // {role, content, error?}
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [hints, setHints] = useState([]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const listRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -215,6 +186,7 @@ export default function AssistantView({ userId, username, renderSettings, active
         {
           role: 'assistant',
           content: res.reply,
+          resourceLinks: res.resource_links,
           pendingAction: res.pending_action || null,
           actionState: res.pending_action ? 'pending' : null,
         },
@@ -262,6 +234,7 @@ export default function AssistantView({ userId, username, renderSettings, active
           setMessages(m => [...m, {
             role: 'assistant',
             content: followUp.reply,
+            resourceLinks: followUp.resource_links,
             pendingAction: followUp.pending_action || null,
             actionState: followUp.pending_action ? 'pending' : null,
           }]);
@@ -299,25 +272,13 @@ export default function AssistantView({ userId, username, renderSettings, active
 
   return (
     <div className={`assistant ${empty ? 'assistant-empty' : 'assistant-chat'}`}>
-      {renderSettings && empty && (
-        <button
-          className="assistant-gear"
-          onClick={() => setSettingsOpen(true)}
-          aria-label="Настройки"
-        >
-          ⚙️
-        </button>
-      )}
-      <SettingsOverlay open={settingsOpen} onClose={() => setSettingsOpen(false)}>
-        {renderSettings && renderSettings()}
-      </SettingsOverlay>
       {empty ? (
         <div className="assistant-landing">
           <div className="assistant-hero">
             <div className="assistant-logo">🎭</div>
             <h1 className="assistant-title">Помощник FoShoo</h1>
             <p className="assistant-subtitle">
-              Опиши что хочешь сделать — я разберусь. Расписание, финансы, опросы.
+              {canFinance ? 'Помогу с календарём, составами, ресурсами и финансами.' : 'Помогу найти репетицию, узнать состав или получить ссылку из ресурсов.'}
             </p>
           </div>
           <div className="assistant-input-wrap assistant-input-wrap--landing">
@@ -327,7 +288,7 @@ export default function AssistantView({ userId, username, renderSettings, active
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={onKey}
-              placeholder="Например: вчера потратил 500 на реквизит"
+              placeholder={canFinance ? 'Вчера потратил 500 на реквизит' : 'Когда следующая репетиция?'}
               rows={1}
             />
             <button
@@ -355,6 +316,15 @@ export default function AssistantView({ userId, username, renderSettings, active
                 {m.content && (
                   <div className={`chat-bubble ${m.role === 'user' ? 'chat-bubble--user' : 'chat-bubble--assistant'} ${m.error ? 'chat-bubble--error' : ''}`}>
                     {m.content}
+                    {m.resourceLinks?.map(({ label, url }) => (
+                      <a key={url} className="chat-resource" href={url} target="_blank" rel="noopener noreferrer"
+                         onClick={event => {
+                           if (window.Telegram?.WebApp?.openLink) {
+                             event.preventDefault();
+                             openUrl(url);
+                           }
+                         }}>{label} ↗</a>
+                    ))}
                   </div>
                 )}
                 {m.calendarLinks && <CalendarLinksResult links={m.calendarLinks} />}

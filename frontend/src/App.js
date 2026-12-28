@@ -5,16 +5,16 @@ import { loadTelegram } from './telegram';
 import { getInitialPlanningMonth, getInitialTab } from './navigation';
 import AssistantView from './components/AssistantView';
 import CalendarView from './components/CalendarView';
-import AvailabilityView from './components/AvailabilityView';
-import NotificationsView from './components/NotificationsView';
+import MyAvailabilityView from './components/MyAvailabilityView';
+import PlanningView from './components/PlanningView';
+import AppTools from './components/AppTools';
 import FinanceView from './components/FinanceView';
-import LinksView from './components/LinksView';
 
 function App() {
   const [activeTab, setActiveTab] = useState('calendar');
-  const [initialPlanningMonth, setInitialPlanningMonth] = useState('');
+  const [planningMonth, setPlanningMonth] = useState('');
   const [visitedTabs, setVisitedTabs] = useState(['calendar']);
-  const [assistantEnabled, setAssistantEnabled] = useState(false);
+  const [assistantEnabled, setAssistantEnabled] = useState(null);
   const [dataVersion, setDataVersion] = useState(0);
   const selectTab = tab => {
     setVisitedTabs(tabs => tabs.includes(tab) ? tabs : [...tabs, tab]);
@@ -47,12 +47,8 @@ function App() {
         if (!active) return;
         tg.ready();
         tg.expand();
-        const planningMonth = getInitialPlanningMonth(tg);
-        setInitialPlanningMonth(planningMonth);
-        if (getInitialTab(tg) === 'availability') {
-          setVisitedTabs(tabs => tabs.includes('availability') ? tabs : [...tabs, 'availability']);
-          setActiveTab('availability');
-        }
+        setPlanningMonth(getInitialPlanningMonth(tg));
+        selectTab(getInitialTab(tg));
         checkingAccess = true;
         setLoadingStage('Проверка доступа…');
         return client.get('/api/auth/check', { timeout: 15000 });
@@ -72,7 +68,7 @@ function App() {
             if (!active) return;
             setAssistantEnabled(config.assistant_enabled === true);
           })
-          .catch(() => {});
+          .catch(() => { if (active) setAssistantEnabled(false); });
       })
       .catch(e => {
         if (!active) return;
@@ -103,7 +99,7 @@ function App() {
   }, [allowed, dataVersion]);
 
   useEffect(() => {
-    if ((activeTab === 'assistant' && (!assistantEnabled || !canFinance))
+    if ((activeTab === 'assistant' && !assistantEnabled)
         || (activeTab === 'finance' && !canFinance)) {
       setActiveTab('calendar');
     }
@@ -133,30 +129,33 @@ function App() {
   return (
     <div className="app">
       <main className={`content ${activeTab === 'assistant' ? 'content--assistant' : ''}`}>
-        {assistantEnabled && canFinance && visitedTabs.includes('assistant') && <section hidden={activeTab !== 'assistant'}>
+        {assistantEnabled !== null && activeTab === (assistantEnabled ? 'assistant' : 'calendar') &&
+          <AppTools userId={userId} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} />}
+        {assistantEnabled && visitedTabs.includes('assistant') && <section hidden={activeTab !== 'assistant'}>
           <AssistantView
+            key={canFinance ? 'finance' : 'member'}
+            canFinance={canFinance}
             active={activeTab === 'assistant'}
             userId={userId}
             username={username}
-            renderSettings={() => isAdmin ? <NotificationsView userId={userId} isSuperAdmin={isSuperAdmin} /> : <p>Настройки доступны администратору.</p>}
           />
         </section>}
         {visitedTabs.includes('calendar') && <section hidden={activeTab !== 'calendar'}>
           <CalendarView active={activeTab === 'calendar'} dataVersion={dataVersion} userId={userId} isAdmin={isAdmin} />
         </section>}
         {visitedTabs.includes('availability') && <section hidden={activeTab !== 'availability'}>
-          <AvailabilityView active={activeTab === 'availability'} dataVersion={dataVersion} userId={userId} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} initialPlanningMonth={initialPlanningMonth} />
+          <MyAvailabilityView active={activeTab === 'availability'} dataVersion={dataVersion} isSuperAdmin={isSuperAdmin}
+            initialMonth={planningMonth} onMonthChange={setPlanningMonth} />
         </section>}
+        {activeTab === 'planning' && <PlanningView dataVersion={dataVersion} userId={userId} isAdmin={isAdmin}
+          isSuperAdmin={isSuperAdmin} initialMonth={planningMonth} onMonthChange={setPlanningMonth} />}
         {canFinance && visitedTabs.includes('finance') && <section hidden={activeTab !== 'finance'}>
           <FinanceView active={activeTab === 'finance'} dataVersion={dataVersion} username={username} isAdmin={isAdmin} />
-        </section>}
-        {visitedTabs.includes('links') && <section hidden={activeTab !== 'links'}>
-          <LinksView isAdmin={isAdmin} />
         </section>}
       </main>
 
       <nav className="tab-bar">
-        {assistantEnabled && canFinance && <button
+        {assistantEnabled && <button
           className={activeTab === 'assistant' ? 'active' : ''}
           onClick={() => selectTab('assistant')}
         >
@@ -166,7 +165,7 @@ function App() {
           className={activeTab === 'calendar' ? 'active' : ''}
           onClick={() => selectTab('calendar')}
         >
-          📅<span>Расписание</span>
+          📅<span>Календарь</span>
         </button>
         <button
           className={activeTab === 'availability' ? 'active' : ''}
@@ -174,18 +173,18 @@ function App() {
         >
           🗓️<span>Мои даты</span>
         </button>
+        <button
+          className={activeTab === 'planning' ? 'active' : ''}
+          onClick={() => selectTab('planning')}
+        >
+          🎭<span>Афиша</span>
+        </button>
         {canFinance && <button
           className={activeTab === 'finance' ? 'active' : ''}
           onClick={() => selectTab('finance')}
         >
           💰<span>Финансы</span>
         </button>}
-        <button
-          className={activeTab === 'links' ? 'active' : ''}
-          onClick={() => selectTab('links')}
-        >
-          🗂️<span>Ресурсы</span>
-        </button>
       </nav>
     </div>
   );

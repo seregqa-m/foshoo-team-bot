@@ -11,6 +11,6 @@ export function getInitialPlanningMonth(tg, search = window.location.search) {
 }
 
 export function getInitialTab(tg, search = window.location.search) {
-  return getStartParam(tg, search) === 'availability' || getInitialPlanningMonth(tg, search)
-    ? 'availability' : 'calendar';
+  if (getInitialPlanningMonth(tg, search)) return 'planning';
+  return getStartParam(tg, search) === 'availability' ? 'availability' : 'calendar';
 }

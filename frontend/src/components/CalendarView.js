@@ -610,7 +610,7 @@ export default function CalendarView({ userId, isAdmin, active = true, dataVersi
   return (
     <>
       <div className="page-header">
-        <div className="page-title">Расписание</div>
+        <div className="page-title">Календарь</div>
         <div style={{ display: 'flex', gap: 8 }}>
           {calendarUrl && (
             <a

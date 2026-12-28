@@ -56,10 +56,6 @@ export default function NotificationsView({ userId, isSuperAdmin = false }) {
 
   return (
     <>
-      <div className="page-header">
-        <div className="page-title">Настройки</div>
-      </div>
-
       {error && <div className="alert alert-error">{error}</div>}
       {saved && <div className="alert alert-success">Настройки сохранены</div>}
 
