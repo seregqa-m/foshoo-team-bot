@@ -47,6 +47,14 @@ test('a planned date offers replacements while a fixed show remains read-only', 
   expect(container.textContent).toContain('Анна — Свободен');
 });
 
+test('tentative dates allow reading votes without assigning a show', async () => {
+  await render({ entries: [{ date: response.day, key: '1', name: 'Урод', tentative: true }] });
+  await act(async () => button('Посмотреть голоса и состав · Урод').click());
+  const dialog = container.querySelector('[role="dialog"]');
+  expect(dialog.textContent).toContain('Анна: Свободен');
+  expect(dialog.querySelector('form')).toBeNull();
+});
+
 test('new answers cannot be applied against an older monthly snapshot', async () => {
   response.fingerprint = 'new-vote';
   await render();

@@ -320,6 +320,47 @@ test('calendar and date answers remain available before any automatic variant is
   expect(client.get).toHaveBeenLastCalledWith('/api/planning/repertoire/day', { params: { month: '2028-10', day: '2028-10-20' } });
 });
 
+test('a rejected January draft shows scheduled dates, not the automatic maximum or a blank calendar', async () => {
+  const month = '2027-01';
+  const key = 'foshoo:repertoire-draft:42:2027-01';
+  const draft = [{ day: '2027-01-17', key: 'u', start_time: '19:00' }, { day: '2027-01-10', key: 'k' }];
+  localStorage.setItem(key, JSON.stringify(draft));
+  const names = { u: 'Урод', l: 'Любовь Громова', m: 'Микрополь', k: 'Цианистый Калий' };
+  const fixed = [[17, 'u'], [18, 'l'], [23, 'm'], [24, 'm'], [30, 'k'], [31, 'l']].map(([day, key]) =>
+    ({ date: `2027-01-${day}`, key, name: names[key], fixed: true, cast: {} }));
+  response = { ...response, month, target: 7, maximum: 7, fixed_entries: fixed,
+    shows: Object.entries(names).map(([key, name]) => ({ key, name })),
+    rules: { ...response.rules, shows: Object.keys(names).map(key => ({ key, count: key === 'u' ? 1 : 2 })) },
+    variants: response.variants.map((v, i) => ({ ...v, count: 7, missing: [],
+      entries: [...fixed, { date: i ? '2027-01-09' : '2027-01-16', key: 'k', name: names.k, fixed: false }] })),
+    warnings: ['2026-12-26, Фрекен Жюли: состав календарного показа неизвестен', '2027-01-17, Урод: состав календарного показа неизвестен'] };
+  client.post.mockRejectedValue({ response: { status: 409, data: { detail: '2027-01-17: показ уже внесён в календарь.' } } });
+  await render({ month, userId: 42 });
+  expect(container.querySelector('.repertoire-score').textContent).toContain('6 из 7');
+  expect(container.textContent).toContain('Цианистый Калий 1/2');
+  expect(container.textContent).toContain('Урод 1/1');
+  expect(container.textContent).not.toContain('Вариант 1 из 2');
+  expect(container.textContent).not.toContain('Подбор завершён');
+  expect(container.querySelector('.repertoire-manual').textContent).toContain('2027-01-17');
+  expect(container.querySelectorAll('.repertoire-calendar-mark')).toHaveLength(6);
+  expect(container.querySelector('[data-date="2027-01-10"]').getAttribute('aria-label')).toContain('требует проверки');
+  expect(container.querySelector('[data-date="2027-01-16"]').getAttribute('aria-label')).toContain('Нет показов');
+  expect(button('Закрепить афишу месяца').disabled).toBe(true);
+  expect(button('Отправить в чат').disabled).toBe(true);
+  expect(JSON.parse(localStorage.getItem(key))).toEqual(draft);
+  await act(async () => container.querySelector('[data-date="2027-01-17"]').click());
+  await act(async () => button('Убрать правку из черновика').click());
+  expect(client.post).toHaveBeenLastCalledWith('/api/planning/repertoire/draft', expect.objectContaining({ entries: [draft[1]] }));
+  expect(container.querySelectorAll('.repertoire-calendar-mark')).toHaveLength(6);
+  await act(async () => button('Отменить ручные изменения').click());
+  expect(container.textContent).toContain('Вариант 1 из 2');
+  expect(container.textContent).toContain('7 из 7');
+  expect(container.textContent).toContain('Уже в расписании — 6');
+  expect(container.textContent).toContain('Цианистый Калий 2/2');
+  expect(container.querySelectorAll('.repertoire-calendar-day--show')).toHaveLength(7);
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
 test('saved manual dates are revalidated on reopen and isolated between users and months', async () => {
   const entries = [{ day: '2028-10-20', key: 'catalog:1' }];
   localStorage.setItem('foshoo:repertoire-draft:42:2028-10', JSON.stringify(entries));
@@ -409,6 +450,7 @@ test('time conflict blocks publication but allows correcting the proposed clock'
   expect(container.textContent).toContain('Пересечение по времени: аренда');
   expect(button('Отправить в чат').disabled).toBe(true);
   expect(button('Закрепить афишу месяца').disabled).toBe(true);
-  expect(input.disabled).toBe(false);
-  expect(input.value).toBe('20:00');
+  const proposed = container.querySelector('[aria-label="Начало Урод, 2028-10-07"]');
+  expect(proposed.disabled).toBe(false);
+  expect(proposed.value).toBe('20:00');
 });

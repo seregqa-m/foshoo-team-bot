@@ -61,7 +61,7 @@ export default function RepertoireDayOptions({ month, day, data, entries, disabl
     {opened?.day === day && !castView && !castError && <p role="status">Загружаем состав…</p>}
     {castError && <p role="alert">{castError}</p>}
     {opened?.day === day && castView && <CastDialog key={`${day}:${opened.show.key}`} {...castView}
-      month={month} fingerprint={castView.plan.fingerprint} timezone={castView.plan.timezone} isAdmin repertoireContext={opened.repertoire}
+      month={month} fingerprint={castView.plan.fingerprint} timezone={castView.plan.timezone} isAdmin={!current?.tentative} repertoireContext={opened.repertoire}
       onClose={() => { setOpened(null); setCastView(null); }}
       onSaved={() => { setOpened(null); setCastView(null); onRefresh(); onCastSaved?.(); }} />}
     {current?.fixed && <p className="repertoire-note">Этот показ уже внесён в календарь. Его изменение выполняется в основном календаре.</p>}

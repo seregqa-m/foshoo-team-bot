@@ -10,7 +10,7 @@ from modules.planning.repertoire_search import cached_variant, _drafts
 from modules.planning.repertoire_sharing import prepare_preview, PreviewRequest
 from modules.planning.models import RepertoireSettings, PlanningAssignment
 from modules.planning.router import router, AssignRequest
-from modules.planning.repertoire_router import validate_review
+from modules.planning.repertoire_router import get_repertoire, validate_review
 from modules.theater.models import TheaterShow
 from modules.calendar.models import CalendarEvent
 from fastapi import FastAPI, HTTPException
@@ -124,6 +124,18 @@ class RepertoireEditingTests(unittest.TestCase):
         self.assertTrue(all('Пересечение' in s['reason'] for s in day['shows']))
         with self.assertRaises(HTTPException):
             self.review([('2028-10-07', 'catalog:2')])
+
+    def test_month_exposes_scheduled_dates_even_without_a_recommendation(self):
+        for day in ('2028-09-30', '2028-10-07'):
+            self.db.add(CalendarEvent(google_event_id=day, title='Урод [Спект]',
+                start_time=datetime.fromisoformat(day + 'T19:00'), end_time=datetime.fromisoformat(day + 'T20:30')))
+        self.db.commit()
+        with patch('modules.planning.repertoire_router.search_page', return_value={'variants': []}):
+            result = get_repertoire('2028-10', page=0, db=self.db)
+        self.assertEqual([(e['date'], e['name'], e['fixed']) for e in result['fixed_entries']],
+                         [('2028-10-07', 'Урод', True)])
+        self.assertNotIn('cast', result['fixed_entries'][0])
+        self.assertTrue(any('2028-09-30' in w for w in result['warnings']))
 
     def test_existing_show_cannot_be_replaced_and_is_retained_in_manual_draft(self):
         self.db.add(CalendarEvent(google_event_id='show', title='Урод [Спект]', start_time=datetime(2028, 10, 7, 19), end_time=datetime(2028, 10, 7, 20, 30)))

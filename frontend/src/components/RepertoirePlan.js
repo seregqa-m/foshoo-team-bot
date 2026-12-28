@@ -98,7 +98,7 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState(null);
   const [conflict, setConflict] = useState(false);
-  const [selected, setSelected] = useState(null);
+  const [variant, setSelected] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [share, setShare] = useState(null);
   const [publish, setPublish] = useState(null);
@@ -176,13 +176,28 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
     } catch (e) { setError(message(e)); if (e.response?.status === 409) setConflict(true); }
     finally { setBusy(false); }
   };
+  // Only a reviewed draft can replace the scheduled shows in the counters.
+  const checkingDraft = Boolean(draft.current && (draftError || error || !variant?.manual));
+  const selected = checkingDraft ? null : variant;
+  const names = Object.fromEntries((data?.shows || []).map(s => [s.key, s.name]));
+  const fixed = data?.fixed_entries ?? data?.variants[0]?.entries.filter(e => e.fixed) ?? [];
+  const counted = selected?.entries ?? fixed;
+  const totals = {};
+  for (const entry of counted) totals[entry.key] = (totals[entry.key] || 0) + 1;
+  const score = data?.rules.shows.reduce((n, s) => n + Math.min(s.count, totals[s.key] || 0), 0);
+  const scheduled = counted.filter(e => e.fixed).length;
+  const calendarEntries = checkingDraft ? [...fixed, ...draft.current
+    .filter(change => !fixed.some(e => e.date === change.day))
+    .map(change => ({ date: change.day, key: change.key, name: names[change.key] || change.key,
+      tentative: true, start_time: change.start_time && `${change.day}T${change.start_time}` }))]
+    .sort((a, b) => a.date.localeCompare(b.date)) : counted;
   const toggleAffiche = async () => {
     if (busy || loading || !isSuperAdmin) return;
     setBusy(true); setError('');
     try {
       if (data.locked || data.rules.pins.length) {
         await client.post('/api/planning/repertoire/unlock', { month, expected_revision: data.revision });
-        draft.current = selected ? selected.entries.filter(e => !e.fixed).map(draftEntry) : null;
+        if (!draft.current) draft.current = selected ? selected.entries.filter(e => !e.fixed).map(draftEntry) : null;
       } else {
         setShare(null); setPublish({ data: copy(data), variant: copy(selected) });
         return;
@@ -191,22 +206,14 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
     } catch (e) { setError(message(e)); }
     finally { setBusy(false); }
   };
-  const totals = selected?.entries.reduce((map, item) => ({ ...map, [item.key]: (map[item.key] || 0) + 1 }), {}) || {};
-  const names = Object.fromEntries((data?.shows || []).map(s => [s.key, s.name]));
-  const resetDraft = () => { draft.current = null; forgetDraft(); setDraftPending(false); setDraftError(''); setFocusDate(null); setShare(null); selectedId.current = null; refreshNow(); };
+  const resetDraft = () => { draft.current = null; forgetDraft(); setSelected(null); setDraftPending(false); setDraftError(''); setFocusDate(null); setShare(null); selectedId.current = null; refreshNow(); };
   const replaceShow = (day, key, startTime) => {
     if (busy || loading || error || draftPending || data.locked) return;
     const base = draft.current || (selected?.entries || []).filter(e => !e.fixed).map(draftEntry);
     draft.current = [...base.filter(e => e.day !== day), ...(key ? [{ day, key, ...(startTime ? { start_time: startTime } : {}) }] : [])];
-    if (!key) {
-      const entries = selected.entries.filter(e => e.date !== day);
-      const counts = Object.fromEntries(data.rules.shows.map(s => [s.key, entries.filter(e => e.key === s.key).length]));
-      setSelected({ ...selected, manual: true, entries, count: data.rules.shows.reduce((n, s) => n + Math.min(s.count, counts[s.key]), 0),
-        missing: data.rules.shows.filter(s => counts[s.key] < s.count).map(s => ({ key: s.key, name: names[s.key], count: s.count - counts[s.key] })) });
-    }
-    setFocusDate(day); setShare(null); setDraftPending(true); selectedId.current = null; refreshNow();
+    setSelected(null); setFocusDate(day); setShare(null); setDraftPending(true); selectedId.current = null; refreshNow();
   };
-  const unverified = Boolean(error || draftError || data?.lock_error) || draftPending || data?.lock_pending || !!data?.publication;
+  const unverified = Boolean(error || checkingDraft || draftPending || data?.lock_error || data?.lock_pending || data?.publication);
   const stale = unverified || busy || loading;
   const editingDisabled = Boolean(error) || busy || loading || draftPending || data?.locked || !!data?.publication;
   return <section className="repertoire-plan" aria-labelledby="repertoire-title">
@@ -216,16 +223,25 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
     {error && <div className="alert alert-error" role="alert">{error} {data && 'Показаны последние полученные данные.'}<button className="btn btn-secondary" onClick={() => { setConflict(false); refreshNow(); }} disabled={busy}>Обновить предложения</button></div>}
     {loading && !data && <p role="status">Подбираем расписание…</p>}
     {editor ? <RulesEditor data={editor} busy={busy} conflict={conflict} onSave={save} onCancel={() => { setEditor(null); setConflict(false); refreshNow(); }} /> : data && <>
-      <div className="repertoire-score" aria-live="polite"><strong>{selected?.manual ? selected.count : data.maximum ?? '…'} из {data.target}</strong><span>{data.maximum === null && !selected?.manual ? 'ищем подходящие показы' : 'показов по плану'}</span></div>
-      {draft.current && <div className="repertoire-manual"><p>{draftPending ? 'Проверяем замену и нагрузку…' : error || draftError ? 'Ручные изменения требуют проверки.' : 'Ручной вариант — остальные даты сохранены.'}</p><button type="button" className="btn btn-secondary" onClick={resetDraft} disabled={busy}>Отменить ручные изменения</button></div>}
+      <div className="repertoire-score" aria-live="polite"><strong>{score} из {data.target}</strong><span>{selected ? 'показов по плану в этом варианте' : 'показов по плану уже в расписании'}</span></div>
+      <p className="repertoire-note">{selected && <>Уже в расписании — {scheduled}. Предложено дополнительно — {counted.length - scheduled}. </>}Показ в расписании учитывается, даже если состав ещё неизвестен.</p>
+      {draft.current && <div className="repertoire-manual">
+        <p>{draftPending ? 'Проверяем замену и нагрузку…' : error || draftError ? 'Черновик не прошёл проверку.' : 'Ручной вариант — остальные даты сохранены.'}</p>
+        {draftError && !draftPending && <p className="planning-warning" role="alert">{draftError}</p>}
+        {checkingDraft && <p>Учитываем только показы из расписания. Выберите дату, чтобы исправить черновик.</p>}
+        <button type="button" className="btn btn-secondary" onClick={resetDraft} disabled={busy}>Отменить ручные изменения</button>
+      </div>}
       {draft.current && storageKey && !draftPending && !error && !draftError && <p className="repertoire-note">{storageError ? 'Браузер не сохранил черновик. Он доступен, пока открыт этот экран.' : 'Ручной черновик сохранён на этом устройстве для вашего аккаунта и месяца.'}</p>}
-      {!data.locked && <p className="repertoire-note">До пяти вариантов с разными датами и спектаклями. {data.complete ? 'Подбор завершён.' : 'Подбираем лучшие варианты…'}
+      {!data.locked && !draft.current && <p className="repertoire-note">До пяти вариантов с разными датами и спектаклями. {data.complete ? 'Подбор завершён.' : 'Подбираем лучшие варианты…'}
         {!data.complete && <button className="btn btn-secondary" disabled={busy} onClick={refreshNow}>Обновить подбор</button>}</p>}
-      {selected?.manual && <p className="repertoire-note">Счётчики сравнивают ручной вариант с параметрами месяца. Остальные даты не переставляются.</p>}
-      <div className="repertoire-totals">{data.rules.shows.filter(s => s.count > 0 || totals[s.key]).map(s => <span className={selected && (totals[s.key] || 0) < s.count ? 'repertoire-shortfall' : ''} key={s.key}>{names[s.key] || s.key} {totals[s.key] || 0}/{s.count}</span>)}</div>
-      {data.warnings.map(w => <p className="planning-warning" key={w}>{w}</p>)}
+      <div className="repertoire-totals">{data.rules.shows.filter(s => s.count > 0 || totals[s.key]).map(s => <span className={(totals[s.key] || 0) < s.count ? 'repertoire-shortfall' : ''} key={s.key}>{names[s.key] || s.key} {totals[s.key] || 0}/{s.count}</span>)}</div>
+      {data.warnings.length > 1 ? <details className="planning-warning">
+        <summary>Предупреждения по расписанию и составам ({data.warnings.length})</summary>
+        <p>Для проверки нагрузки учитываются и соседние месяцы. В план входят только показы выбранного месяца.</p>
+        {data.warnings.map(w => <p key={w}>{w}</p>)}
+      </details> : data.warnings.map(w => <p className="planning-warning" key={w}>{w}</p>)}
       {data.pin_errors.map(w => <p className="planning-warning" role="alert" key={w}>{w}</p>)}
-      {(selected || data.locked || data.rules.pins.length > 0) && <div className="repertoire-affiche">
+      {(selected || draft.current || data.locked || data.rules.pins.length > 0) && <div className="repertoire-affiche">
         {isSuperAdmin && <button type="button" className="btn btn-secondary" disabled={data.locked || data.rules.pins.length ? busy || loading : stale || !selected}
           onClick={toggleAffiche}>{data.locked || data.rules.pins.length ? 'Снять закрепление' : 'Закрепить афишу месяца'}</button>}
         <p className="repertoire-note">{data.locked ? 'Афиша месяца закреплена и сохранена для всех администраторов. Для правок снимите закрепление.' : data.rules.pins.length ? 'В этом месяце остались прежние закрепления отдельных дат. Снимите их, чтобы редактировать афишу целиком.' : 'Закрепление сохранит всю афишу, включая пустые даты.'} {data.locked ? 'Снятие закрепления не отменяет созданные и изменённые события календаря.' : 'После подтверждения репетиции станут показами, а на свободные даты добавятся новые события.'} {!isSuperAdmin && 'Закрепление доступно только суперадминистратору.'}</p>
@@ -235,29 +251,29 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
       {data.publication && <div className="planning-warning" role="status">Применение афиши не завершено. Сохранено: {data.publication.done} из {data.publication.actions.length}.
         {isSuperAdmin && <button type="button" className="btn btn-primary" onClick={() => setPublish({ data: copy(data), publication: copy(data.publication) })}>Проверить и продолжить сохранение</button>}
       </div>}
-      {draftError && <p className="planning-warning" role="alert">{draftError} Можно удалить или заменить проблемный показ.</p>}
-      {!data.locked && <RepertoireAlternatives variants={data.variants} selected={selected} recommendedId={data.recommended_id} complete={data.complete} disabled={stale}
+      {!data.locked && !draft.current && selected && <RepertoireAlternatives variants={data.variants} selected={selected} recommendedId={data.recommended_id} complete={data.complete} disabled={stale}
         onSelect={v => { setFocusDate(null); setShare(null); setSelected(v); selectedId.current = v.id; }} />}
       {selected && <>
         {selected.excess?.length > 0 && <p className="planning-warning">Сверх плана: {selected.excess.map(s => `${s.name} — ${s.count}`).join('; ')}. Всего в варианте {selected.entries.length} показов.</p>}
         {selected.missing.length > 0 && <div className="planning-warning">Не хватает: {selected.missing.map(s => `${s.name} — ${s.count}`).join('; ')}. Остальные показатели показаны выше.</div>}
         {selected.spread_warnings.map((w, i) => <p className="planning-warning" key={`gap-${i}`}>{w.name}: {w.dates.map(prettyDate).join(' → ')} · {w.gap} дн. между показами, желательно {w.desired}.{w.same_part && ' Одна часть месяца.'}</p>)}
         {selected.load_warnings.map((w, i) => <p className="planning-warning" key={`load-${i}`}>{w.actor}: {w.dates.length} игровых дня подряд · {w.dates.map(prettyDate).join(' → ')}</p>)}
-        {!unverified && !selected.spread_score && !selected.load_warnings.length && <p className="repertoire-good">✓ Пожелания по разносу и нагрузке соблюдены для известных составов</p>}
-        <RepertoireCalendar key={`${month}:${selected.id}`} month={month} focusDate={focusDate} entries={selected.entries} pins={data.rules.pins} onSelectDay={() => { if (!selected.manual) selectedId.current = selected.id; }}
-          renderDay={day => <RepertoireDayOptions key={day} month={month} day={day} data={data} entries={selected.entries} disabled={editingDisabled} onReplace={replaceShow} onRefresh={refreshNow} onCastSaved={onCastSaved} />} renderEntry={entry => {
+        {!unverified && !data.warnings.length && !selected.spread_score && !selected.load_warnings.length && <p className="repertoire-good">✓ Пожелания по разносу и нагрузке соблюдены для известных составов</p>}
+      </>}
+        <RepertoireCalendar key={`${month}:${variant?.id || 'draft'}`} month={month} focusDate={focusDate} entries={calendarEntries} pins={data.rules.pins} onSelectDay={() => { if (selected && !selected.manual) selectedId.current = selected.id; }}
+          renderDay={day => <RepertoireDayOptions key={day} month={month} day={day} data={data} entries={calendarEntries} disabled={editingDisabled} onReplace={replaceShow} onRefresh={refreshNow} onCastSaved={onCastSaved} />} renderEntry={entry => {
           const pinned = data.rules.pins.some(p => p.day === entry.date && p.key === entry.key);
-          return <div className="repertoire-date" key={`${entry.date}:${entry.key}`}><div className="repertoire-row"><div><span className="repertoire-date-label">{prettyDate(entry.date)}{entry.start_time && ` · ${entry.start_time.slice(11, 16)}`}</span><strong>{entry.name}</strong><small>{entry.fixed ? 'Уже в расписании' : data.locked ? 'В закреплённой афише' : pinned ? 'Закреплено в плане' : draftError ? 'Требует проверки' : 'В плане'}</small>{entry.rehearsals?.length > 0 && <small>Репетиционный слот</small>}</div>
+          const overlap = checkingDraft && entry.fixed && draft.current.find(e => e.day === entry.date);
+          return <div className="repertoire-date" key={`${entry.date}:${entry.key}`}><div className="repertoire-row"><div><span className="repertoire-date-label">{prettyDate(entry.date)}{entry.start_time && ` · ${entry.start_time.slice(11, 16)}`}</span><strong>{entry.name}</strong><small>{entry.fixed ? 'Уже в расписании' : entry.tentative ? 'Требует проверки' : data.locked ? 'В закреплённой афише' : pinned ? 'Закреплено в плане' : 'В плане'}</small>{entry.rehearsals?.length > 0 && <small>Репетиционный слот</small>}</div>
+            {overlap && <div>В черновике — {names[overlap.key] || overlap.key} {overlap.start_time}
+              <button type="button" className="btn btn-secondary" disabled={editingDisabled} onClick={() => replaceShow(entry.date, null)}>Убрать правку из черновика</button></div>}
             {!entry.fixed && <button type="button" className="btn btn-secondary" aria-label={`Удалить ${entry.name}, ${entry.date}`} disabled={editingDisabled || pinned} onClick={() => replaceShow(entry.date, null)}>Удалить из афиши</button>}
           </div>{!entry.fixed && <RepertoireShowTime key={`${entry.date}:${entry.key}:${entry.start_time}`} entry={entry} disabled={editingDisabled}
             onChange={value => replaceShow(entry.date, entry.key, value)} />}</div>;
         }} />
-        <button type="button" className="btn btn-primary repertoire-share-button" disabled={stale || !selected.entries.length} onClick={() => setShare({ data: copy(data), variant: copy(selected) })}>Отправить в чат</button>
-      </>}
-      {!selected && <RepertoireCalendar month={month} focusDate={focusDate} entries={[]} pins={data.rules.pins}
-        renderDay={day => <RepertoireDayOptions key={day} month={month} day={day} data={data} entries={[]} disabled={editingDisabled} onReplace={replaceShow} onRefresh={refreshNow} onCastSaved={onCastSaved} />} />}
-      {(data.maximum === null || data.maximum < data.target || selected?.missing.length > 0) && <Diagnostics data={data} variant={selected} />}
-      {data.complete && !data.total_variants && !data.pin_errors.length && <p className="planning-warning">Нет допустимого варианта с закреплёнными датами и текущими ограничениями нагрузки. Проверьте параметры.</p>}
+      {(selected || draft.current) && <button type="button" className="btn btn-primary repertoire-share-button" disabled={stale || !selected?.entries.length} onClick={() => setShare({ data: copy(data), variant: copy(selected) })}>Отправить в чат</button>}
+      {!checkingDraft && score < data.target && <Diagnostics data={data} variant={selected} />}
+      {!draft.current && data.complete && !data.total_variants && !data.pin_errors.length && <p className="planning-warning">Нет допустимого варианта с закреплёнными датами и текущими ограничениями нагрузки. Проверьте параметры.</p>}
       <p className="repertoire-note">Один показ в день. Репетиционная дата подходит для любого спектакля с полным составом. Прочие события мешают только при пересечении по времени. Свободное время не подтверждает бронь зала.</p>
       <p className="repertoire-note">{data.locked ? 'Закреплённая афиша' : 'Черновик'} · обновлено {new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit', timeZone: data.timezone }).format(new Date(data.checked_at))}. Ответы проверяются каждые 30 секунд, пока экран открыт.</p>
     </>}

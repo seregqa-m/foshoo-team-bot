@@ -58,6 +58,8 @@ def get_repertoire(month: str, page: int = Query(0, ge=0), selected: str | None 
     publication = pending_publication(db, month)
     return {**result, 'publication': publication_data(publication) if publication else None, 'month': month, 'rules': rules.model_dump(mode='json'),
             'revision': revision, 'defaults_revision': defaults_revision, 'shows': data['shows'],
+            # A manual draft can fail validation before any variant is available.
+            'fixed_entries': [{k: v for k, v in entry.items() if k != 'cast'} for entry in problem.current_fixed],
             'fingerprint': data['fingerprint'], 'diagnostics': problem.diagnostics, 'warnings': data['warnings'],
             'checked_at': local_now().isoformat(), 'timezone': TIMEZONE}
 
