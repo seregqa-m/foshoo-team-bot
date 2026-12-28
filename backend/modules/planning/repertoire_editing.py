@@ -90,7 +90,19 @@ def review_draft(req: DraftRequest, db: Session = Depends(get_db)):
     from .models import RepertoireAffiche
     if db.get(RepertoireAffiche, req.month):
         raise HTTPException(409, 'Афиша месяца закреплена. Сначала снимите закрепление.')
-    return {**review_entries(source, rules, req.entries), 'fingerprint': source['fingerprint'], 'revision': revision}
+    # Local drafts may predate a calendar assignment or a move from Sheets to
+    # the catalog. The calendar owns the time. Locked snapshots still go
+    # through strict review_entries() so a later calendar move is reported.
+    fixed = {(e['date'], e['key']) for e in source['fixed'] if e['date'].startswith(req.month)}
+    aliases = show_aliases(db) if any(e.key.startswith('sheet:') for e in req.entries) else {}
+    pending = []
+    for entry in req.entries:
+        day = entry.day.isoformat()
+        show = aliases.get(norm(entry.key[6:])) if entry.key.startswith('sheet:') else None
+        if (day, entry.key) in fixed or (show and (day, f'catalog:{show.id}') in fixed):
+            continue
+        pending.append(entry)
+    return {**review_entries(source, rules, pending), 'fingerprint': source['fingerprint'], 'revision': revision}
 
 
 def review_entries(source, rules, entries):

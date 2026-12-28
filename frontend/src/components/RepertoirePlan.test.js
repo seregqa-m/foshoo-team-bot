@@ -361,6 +361,51 @@ test('a rejected January draft shows scheduled dates, not the automatic maximum 
   expect(localStorage.getItem(key)).toBeNull();
 });
 
+test('a complete existing schedule can be locked separately without applying stale local edits', async () => {
+  const storage = 'foshoo:repertoire-draft:42:2028-10';
+  const draft = [{ day: '2028-10-07', key: 'catalog:2' }, { day: '2028-10-20', key: 'catalog:1' }];
+  localStorage.setItem(storage, JSON.stringify(draft));
+  const entries = response.variants.map(v => ({ ...v.entries[0], fixed: true, start_time: v.entries[0].date + 'T16:00:00+03:00' }));
+  response.fixed_entries = entries;
+  response.maximum = 2;
+  response.variants = [{ ...response.variants[0], entries, count: 2, missing: [] }];
+  client.post.mockImplementation(url => url.endsWith('/draft')
+    ? Promise.reject({ response: { status: 409, data: { detail: 'В календаре: Спектакль [УРОД]' } } })
+    : Promise.resolve({ data: { id: 'existing', existing_count: 2, actions: [], status: url.endsWith('/preview') ? 'preview' : 'complete' } }));
+  await render({ userId: 42 });
+  expect(button('Отправить в чат').disabled).toBe(true);
+  await act(async () => button('Закрепить текущее расписание').click());
+  expect(client.post).toHaveBeenLastCalledWith('/api/planning/repertoire/lock/preview', expect.objectContaining({ variant_id: 'first' }));
+  expect(container.querySelector('[role="dialog"]').textContent).toContain('2028-10-07 16:00 — Урод');
+  expect(container.querySelector('[role="dialog"]').textContent).not.toContain('2028-10-20');
+  await act(async () => button('Закрыть').click());
+  expect(JSON.parse(localStorage.getItem(storage))).toEqual(draft);
+  expect(client.post.mock.calls.some(([url]) => url.endsWith('/lock'))).toBe(false);
+  await act(async () => button('Закрепить текущее расписание').click());
+  response = { ...response, locked: true, selected_variant: response.variants[0] };
+  await act(async () => button('Закрепить без ручных правок').click());
+  expect(client.post).toHaveBeenLastCalledWith('/api/planning/repertoire/lock', { preview_id: 'existing', choices: {} });
+  expect(button('Снять закрепление')).toBeDefined();
+  expect(localStorage.getItem(storage)).toBeNull();
+});
+
+test('accepting occupied dates rechecks the other draft dates and forgets resolved assignments', async () => {
+  const storage = 'foshoo:repertoire-draft:42:2028-10';
+  const other = { day: '2028-10-20', key: 'catalog:1' };
+  const same = { day: '2028-10-08', key: 'catalog:1' };
+  localStorage.setItem(storage, JSON.stringify([{ day: '2028-10-07', key: 'catalog:2' }, same, other]));
+  const fixed = response.variants.map(v => ({ ...v.entries[0], fixed: true }));
+  response.fixed_entries = fixed;
+  const manual = { ...response.variants[0], id: 'manual', manual: true, entries: [...fixed, { ...fixed[0], date: other.day, fixed: false }] };
+  client.post.mockRejectedValueOnce({ response: { status: 409, data: { detail: 'В календаре: Спектакль [УРОД]' } } })
+    .mockResolvedValueOnce({ data: { status: 'ready', variant: manual } });
+  await render({ userId: 42 });
+  await act(async () => button('Оставить расписание на спорных датах').click());
+  expect(client.post).toHaveBeenLastCalledWith('/api/planning/repertoire/draft', expect.objectContaining({ entries: [same, other] }));
+  expect(JSON.parse(localStorage.getItem(storage))).toEqual([other]);
+  expect(button('Закрепить афишу месяца').disabled).toBe(false);
+});
+
 test('saved manual dates are revalidated on reopen and isolated between users and months', async () => {
   const entries = [{ day: '2028-10-20', key: 'catalog:1' }];
   localStorage.setItem('foshoo:repertoire-draft:42:2028-10', JSON.stringify(entries));

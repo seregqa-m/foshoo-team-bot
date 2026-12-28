@@ -143,6 +143,9 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
           calculating = reviewed.status === 'calculating'; setDraftPending(calculating);
           if (calculating) { setError(''); return; }
           next = reviewed.variant;
+          // A reviewed fixed date is now owned by the schedule. Don't replay
+          // the old draft time if the calendar event is removed later.
+          draft.current = draft.current.filter(change => !next.entries.some(e => e.fixed && e.date === change.day));
           if (storageKey) { try { localStorage.setItem(storageKey, JSON.stringify(draft.current)); setStorageError(false); } catch { setStorageError(true); } }
         } else { calculating = false; setDraftPending(false); }
         setDraftError('');
@@ -186,6 +189,15 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
   for (const entry of counted) totals[entry.key] = (totals[entry.key] || 0) + 1;
   const score = data?.rules.shows.reduce((n, s) => n + Math.min(s.count, totals[s.key] || 0), 0);
   const scheduled = counted.filter(e => e.fixed).length;
+  // A rejected local edit must not block a separate, server-validated schedule.
+  // Never substitute a recommendation containing a new show or a rehearsal change.
+  const scheduledVariant = isSuperAdmin && draftError && !error && !draftPending && !data?.locked && !data?.publication &&
+    !data?.rules.pins.length && !data?.pin_errors.length && fixed.length && score === data.target
+    ? data.variants.find(v => v.count === data.target && v.entries.length === fixed.length &&
+      v.entries.every(e => e.fixed && fixed.some(f => f.date === e.date && f.key === e.key && f.start_time === e.start_time)))
+    : null;
+  const overlaps = draftError && draft.current ? draft.current.filter(change => fixed.some(e => e.date === change.day) &&
+    !fixed.some(e => e.date === change.day && e.key === change.key && (!change.start_time || change.start_time === e.start_time?.slice(11, 16)))) : [];
   const calendarEntries = checkingDraft ? [...fixed, ...draft.current
     .filter(change => !fixed.some(e => e.date === change.day))
     .map(change => ({ date: change.day, key: change.key, name: names[change.key] || change.key,
@@ -199,7 +211,8 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
         await client.post('/api/planning/repertoire/unlock', { month, expected_revision: data.revision });
         if (!draft.current) draft.current = selected ? selected.entries.filter(e => !e.fixed).map(draftEntry) : null;
       } else {
-        setShare(null); setPublish({ data: copy(data), variant: copy(selected) });
+        if (!selected && !scheduledVariant) return;
+        setShare(null); setPublish({ data: copy(data), variant: copy(selected || scheduledVariant), omitDraft: !!scheduledVariant });
         return;
       }
       forgetDraft(); setShare(null); selectedId.current = null; setDraftError(''); refreshNow();
@@ -228,7 +241,15 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
       {draft.current && <div className="repertoire-manual">
         <p>{draftPending ? 'Проверяем замену и нагрузку…' : error || draftError ? 'Черновик не прошёл проверку.' : 'Ручной вариант — остальные даты сохранены.'}</p>
         {draftError && !draftPending && <p className="planning-warning" role="alert">{draftError}</p>}
-        {checkingDraft && <p>Учитываем только показы из расписания. Выберите дату, чтобы исправить черновик.</p>}
+        {overlaps.length > 0 && !draftPending && <>
+          {overlaps.map(change => <p key={change.day}>{prettyDate(change.day)} в черновике — {names[change.key] || change.key} {change.start_time}. В расписании — {fixed.filter(e => e.date === change.day).map(e => [e.name, e.start_time?.slice(11, 16)].join(' ')).join(', ')}.</p>)}
+          <button type="button" className="btn btn-secondary" disabled={editingDisabled} onClick={() => {
+            draft.current = draft.current.filter(e => !overlaps.includes(e));
+            setSelected(null); setDraftPending(true); setShare(null); refreshNow();
+          }}>Оставить расписание на спорных датах</button>
+          <p>Остальные правки пройдут проверку повторно.</p>
+        </>}
+        {checkingDraft && !overlaps.length && !draftPending && <p>Учитываем только показы из расписания. Выберите дату, чтобы исправить черновик.</p>}
         <button type="button" className="btn btn-secondary" onClick={resetDraft} disabled={busy}>Отменить ручные изменения</button>
       </div>}
       {draft.current && storageKey && !draftPending && !error && !draftError && <p className="repertoire-note">{storageError ? 'Браузер не сохранил черновик. Он доступен, пока открыт этот экран.' : 'Ручной черновик сохранён на этом устройстве для вашего аккаунта и месяца.'}</p>}
@@ -242,9 +263,11 @@ export default function RepertoirePlan({ month, dataVersion, userId, isSuperAdmi
       </details> : data.warnings.map(w => <p className="planning-warning" key={w}>{w}</p>)}
       {data.pin_errors.map(w => <p className="planning-warning" role="alert" key={w}>{w}</p>)}
       {(selected || draft.current || data.locked || data.rules.pins.length > 0) && <div className="repertoire-affiche">
-        {isSuperAdmin && <button type="button" className="btn btn-secondary" disabled={data.locked || data.rules.pins.length ? busy || loading : stale || !selected}
-          onClick={toggleAffiche}>{data.locked || data.rules.pins.length ? 'Снять закрепление' : 'Закрепить афишу месяца'}</button>}
-        <p className="repertoire-note">{data.locked ? 'Афиша месяца закреплена и сохранена для всех администраторов. Для правок снимите закрепление.' : data.rules.pins.length ? 'В этом месяце остались прежние закрепления отдельных дат. Снимите их, чтобы редактировать афишу целиком.' : 'Закрепление сохранит всю афишу, включая пустые даты.'} {data.locked ? 'Снятие закрепления не отменяет созданные и изменённые события календаря.' : 'После подтверждения репетиции станут показами, а на свободные даты добавятся новые события.'} {!isSuperAdmin && 'Закрепление доступно только суперадминистратору.'}</p>
+        {isSuperAdmin && <button type="button" className="btn btn-secondary" disabled={data.locked || data.rules.pins.length || scheduledVariant ? busy || loading : stale || !selected}
+          onClick={toggleAffiche}>{data.locked || data.rules.pins.length ? 'Снять закрепление' : scheduledVariant ? 'Закрепить текущее расписание' : 'Закрепить афишу месяца'}</button>}
+        {scheduledVariant ? <p className="repertoire-note">План выполнен. Можно закрепить все показы из расписания без ручных правок. Перед подтверждением вы увидите даты.</p> :
+          !data.locked && !data.rules.pins.length && scheduled > 0 && scheduled === selected?.entries.length ? <p className="repertoire-note">Все показы уже в расписании. Закрепление сохранит афишу без изменений в Google Календаре.</p> :
+          <p className="repertoire-note">{data.locked ? 'Афиша месяца закреплена и сохранена для всех администраторов. Для правок снимите закрепление.' : data.rules.pins.length ? 'В этом месяце остались прежние закрепления отдельных дат. Снимите их, чтобы редактировать афишу целиком.' : 'Закрепление сохранит всю афишу, включая пустые даты.'} {data.locked ? 'Снятие закрепления не отменяет созданные и изменённые события календаря.' : 'После подтверждения репетиции станут показами, а на свободные даты добавятся новые события.'} {!isSuperAdmin && 'Закрепление доступно только суперадминистратору.'}</p>}
         {data.lock_pending && <p role="status">Проверяем актуальные ответы для закреплённой афиши…</p>}
         {data.lock_error && <p className="planning-warning" role="alert">{data.lock_error} Сохранённая афиша оставлена без изменений; требуется проверка.</p>}
       </div>}

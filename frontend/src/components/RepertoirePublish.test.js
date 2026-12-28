@@ -58,6 +58,15 @@ test('partial publication reopens progress and resumes persisted operation', asy
   expect(onApplied).toHaveBeenCalled();
 });
 
+test('a schedule-only confirmation rejects a preview that would modify the calendar', async () => {
+  client.post.mockResolvedValue({ data: preview() });
+  const fixed = { ...variant, entries: [{ date: '2028-10-07', key: 'one', name: 'Урод', fixed: true }] };
+  await act(async () => root.render(<RepertoirePublish data={data} variant={fixed} onClose={jest.fn()} />));
+  expect(container.textContent).toContain('Расписание изменилось');
+  expect(button('Подтвердить закрепление').disabled).toBe(true);
+  expect(client.post).toHaveBeenCalledTimes(1);
+});
+
 test('closing preview never writes calendar', async () => {
   client.post.mockResolvedValue({ data: preview() });
   const onClose = jest.fn();

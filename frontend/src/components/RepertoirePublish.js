@@ -4,7 +4,8 @@ import client from '../api/client';
 const errorText = e => typeof e.response?.data?.detail === 'string' ? e.response.data.detail : 'Не удалось проверить сохранение. Закройте окно и обновите афишу: результат будет восстановлен с сервера.';
 const time = value => value?.slice(11, 16) || 'весь день';
 
-export default function RepertoirePublish({ data, variant, publication, onClose, onApplied }) {
+export default function RepertoirePublish({ data, variant, publication, omitDraft = false, onClose, onApplied }) {
+  const scheduledOnly = omitDraft || (variant?.entries?.length > 0 && variant.entries.every(e => e.fixed));
   const [preview, setPreview] = useState(publication || null);
   const [choices, setChoices] = useState({});
   const [busy, setBusy] = useState(!publication);
@@ -22,11 +23,15 @@ export default function RepertoirePublish({ data, variant, publication, onClose,
     client.post('/api/planning/repertoire/lock/preview', { month: data.month, search_id: data.search_id, variant_id: variant.id,
       expected_fingerprint: data.fingerprint, expected_revision: data.revision }).then(({ data: result }) => {
       if (!active) return;
+      if (scheduledOnly && (result.status !== 'preview' || result.actions.length || result.existing_count !== variant.entries.length)) {
+        setError('Расписание изменилось. Закройте окно и проверьте даты заново.');
+        return;
+      }
       setPreview(result);
       setChoices(Object.fromEntries(result.actions.filter(a => a.targets.length === 1).map(a => [a.date, a.targets[0].id])));
     }).catch(e => { if (active) setError(errorText(e)); }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [data, variant, publication]);
+  }, [data, variant, publication, scheduledOnly]);
   const continuing = preview && preview.status !== 'preview';
   const valid = preview && (continuing || preview.actions.every(a => a.kind === 'create' || choices[a.date]));
   const apply = async () => {
@@ -58,9 +63,16 @@ export default function RepertoirePublish({ data, variant, publication, onClose,
     else if (!e.shiftKey && (document.activeElement === last || document.activeElement === panel.current)) { e.preventDefault(); first.focus(); }
   };
   return <div className="repertoire-modal-overlay"><section className="repertoire-modal" role="dialog" aria-modal="true" aria-labelledby="publish-title" tabIndex={-1} ref={panel} onKeyDown={keyboard}>
+    {scheduledOnly ? <>
+      <h3 id="publish-title">Закрепить текущее расписание</h3>
+      <p>Эти показы будут закреплены для всех администраторов. Google Календарь останется без изменений.</p>
+      <ul>{variant.entries.map(e => <li key={`${e.date}:${e.key}`}>{e.date} {e.start_time?.slice(11, 16)} — {e.name}</li>)}</ul>
+      {omitDraft && <p className="planning-warning">После подтверждения ручной черновик этого месяца будет удалён. Его правки в афишу не попадут.</p>}
+    </> : <>
     <h3 id="publish-title">Закрепить афишу и обновить календарь</h3>
     <p>Репетиции ниже будут переименованы в спектакли с указанным временем. На свободные даты будут созданы новые события. Афиша месяца сохранится для всех администраторов. Исполнители на роли не назначаются.</p>
     <p className="repertoire-note">Из повторяющейся серии меняется только выбранная дата. Остальные события сохраняются. Снятие закрепления не откатит изменения календаря. Сообщения в чат не отправляются.</p>
+    </>}
     {busy && <p role="status">{preview ? 'Сохраняем календарь…' : 'Проверяем календарь и готовим изменения…'}</p>}
     {error && <p role="alert" className="planning-warning">{error}</p>}
     {preview && <>
@@ -82,7 +94,7 @@ export default function RepertoirePublish({ data, variant, publication, onClose,
     {continuing && <p className="repertoire-note">Можно остановить оставшиеся изменения. Уже созданные и переименованные события останутся в календаре, афиша не будет закреплена.</p>}
     <div className="repertoire-actions">
       {continuing && <button type="button" className="btn btn-secondary" disabled={busy} onClick={stop}>Остановить оставшиеся изменения</button>}
-      <button type="button" className="btn btn-primary" disabled={busy || !valid} onClick={apply}>{continuing ? 'Продолжить сохранение' : 'Подтвердить и обновить календарь'}</button>
+      <button type="button" className="btn btn-primary" disabled={busy || !valid} onClick={apply}>{continuing ? 'Продолжить сохранение' : omitDraft ? 'Закрепить без ручных правок' : scheduledOnly ? 'Подтвердить закрепление' : 'Подтвердить и обновить календарь'}</button>
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>Закрыть</button>
     </div>
   </section></div>;

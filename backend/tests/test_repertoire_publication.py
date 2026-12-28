@@ -110,6 +110,37 @@ class RepertoirePublicationTests(unittest.TestCase):
         self.assertEqual(len(self.events), 2)
         self.assertIsNone(self.db.get(RepertoireAffiche, '2028-10'))
 
+    def test_draft_for_same_calendar_show_keeps_time_and_locks_without_google_writes(self):
+        self.events['rep'].update(summary='Спектакль [УРОД]', start={'dateTime': '2028-10-07T16:00:00+03:00'},
+                                  end={'dateTime': '2028-10-07T22:00:00+03:00'})
+        CalendarService(self.db, self.google).sync_from_google(self.list_events(self.google, '2028-10'))
+        for key in ('catalog:1', 'sheet:урод'):
+            req = self.request([('2028-10-07', key)])
+            req.entries[0].start_time = '19:00'
+            reviewed = review_draft(req, self.db)
+            entries = reviewed['variant']['entries']
+            self.assertEqual([(e['key'], e['start_time'][11:16], e['fixed']) for e in entries], [('catalog:1', '16:00', True)])
+            req.entries.extend(self.request([('2028-10-14', 'catalog:2')]).entries)
+            both = review_draft(req, self.db)['variant']['entries']
+            self.assertEqual([(e['date'], e['fixed']) for e in both], [('2028-10-07', True), ('2028-10-14', False)])
+        with self.assertRaises(HTTPException) as error:
+            self.review([('2028-10-07', 'catalog:2')])
+        self.assertEqual(error.exception.status_code, 409)
+        preview = preview_publication(LockRequest(month='2028-10', search_id=reviewed['search_id'],
+            variant_id=reviewed['variant']['id'], expected_fingerprint=reviewed['fingerprint'],
+            expected_revision=reviewed['revision']), self.http, self.db)
+        self.assertEqual(preview['actions'], [])
+        self.assertEqual(preview['existing_count'], 1)
+        self.assertEqual(self.confirm(preview)['status'], 'complete')
+        saved = get_repertoire('2028-10', page=0, db=self.db)
+        self.assertTrue(saved['locked'])
+        self.assertIsNone(saved['lock_error'])
+        self.google.patch_event.assert_not_called()
+        self.google.ensure_planned_event.assert_not_called()
+        self.events['rep']['start']['dateTime'] = '2028-10-07T17:00:00+03:00'
+        CalendarService(self.db, self.google).sync_from_google(self.list_events(self.google, '2028-10'))
+        self.assertTrue(get_repertoire('2028-10', page=0, db=self.db)['lock_error'])
+
     def test_empty_draft_stays_empty_and_partial_goal_does_not_get_refilled(self):
         preview = self.preview([])
         self.assertEqual(preview['actions'], [])
