@@ -9,7 +9,7 @@
                            и preview, фронт показывает карточку, пользователь
                            жмёт [Выполнить] → POST /api/assistant/execute.
 
-Deletions/mass-updates отсутствуют в реестре.
+Групповые изменения календаря ограничены событиями из подтверждённой карточки.
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from modules.calendar.google_client import GoogleCalendarClient
 from modules.calendar.models import CalendarEvent
 from modules.calendar.services import CalendarService
 from modules.theater.routing import show_aliases
+from . import calendar_changes
 
 logger = logging.getLogger(__name__)
 
@@ -231,6 +232,17 @@ def _event_preview(args: dict) -> dict:
     return _event_naming_preview(args, {"title": "Создать событие", "lines": lines, "warnings": []})
 
 
+def _prepare_event_update(db: Session, args: dict, ctx: dict) -> dict:
+    prepared = _prepare_event(db, args, ctx)
+    prepared.pop("_current_event", None)
+    event_id = args.get("event_id")
+    if isinstance(event_id, int):
+        event = db.get(CalendarEvent, event_id)
+        if event and event.start_time:
+            prepared["_current_event"] = f"{event.title} · {event.start_time:%d.%m.%Y %H:%M}"
+    return prepared
+
+
 def _event_update_preview(args: dict) -> dict:
     ev_id = args.get("event_id")
     changes = []
@@ -246,7 +258,7 @@ def _event_update_preview(args: dict) -> dict:
             changes.append(f"{label} → {v}")
     return _event_naming_preview(args, {
         "title": f"Обновить событие #{ev_id}",
-        "lines": changes or ["без изменений"],
+        "lines": ([args["_current_event"]] if args.get("_current_event") else []) + (changes or ["без изменений"]),
         "warnings": ["Изменение попадёт в Google Calendar всех участников"],
     })
 
@@ -357,7 +369,7 @@ UPDATE_EVENT = Tool(
         "type": "function",
         "function": {
             "name": "update_event",
-            "description": "Обновить одно событие, включая отдельный повтор. Передавай только изменяемые поля. Требует подтверждения.",
+            "description": "Изменить строго одно событие. Для нескольких или всех сразу используй update_events.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -373,9 +385,32 @@ UPDATE_EVENT = Tool(
         },
     },
     handler=_update_event_handler,
-    prepare=_prepare_event,
+    prepare=_prepare_event_update,
     preview_builder=_event_update_preview,
     safety_level="confirm",
+)
+
+
+def _update_events_handler(db, args, ctx):
+    gc = _google_client()
+    if not gc:
+        raise HTTPException(503, "Google Calendar не настроен")
+    return calendar_changes.execute(CalendarService(db, gc), GOOGLE_CALENDAR_ID, args["plans"])
+
+
+UPDATE_EVENTS = Tool(
+    name="update_events",
+    description="Изменить несколько событий календаря с одним подтверждением.",
+    schema={"type": "function", "function": {
+        "name": "update_events",
+        "description": (
+            "Одна карточка для всех изменений. Для всех будущих репетиций спектакля передай show_name, "
+            "event_type=rehearsal и общие изменения, например shift_minutes=30. Даты ограничивай только "
+            "по запросу. Для конкретных событий передай только updates со всеми event_id и их изменениями."
+        ),
+        "parameters": calendar_changes.PARAMETERS,
+    }},
+    handler=_update_events_handler, prepare=calendar_changes.prepare, preview_builder=calendar_changes.preview,
 )
 
 
@@ -978,7 +1013,7 @@ REBUILD_CALENDAR_LINKS = Tool(
 TOOLS: dict[str, Tool] = {
     t.name: t for t in [
         # write, требуют confirm
-        ADD_EXPENSE, ADD_INCOME, CREATE_EVENT, UPDATE_EVENT,
+        ADD_EXPENSE, ADD_INCOME, CREATE_EVENT, UPDATE_EVENT, UPDATE_EVENTS,
         CREATE_ATTENDANCE_POLL, STOP_POLL, CREATE_AVAILABILITY_CAMPAIGN,
         PING_NON_VOTERS, UPDATE_SETTINGS, UPLOAD_AFISHA, REBUILD_CALENDAR_LINKS,
         # read, исполняются сразу

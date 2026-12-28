@@ -652,6 +652,9 @@ body {
 /* Action preview card (confirm flow) */
 .action-preview {
   align-self: flex-start;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
   max-width: 92%;
   background: var(--bg);
   border: 1.5px solid var(--border);
@@ -679,6 +682,7 @@ body {
 
 .action-preview__lines li {
   padding-left: 0;
+  white-space: pre-wrap;
 }
 
 .action-preview__warning {
@@ -727,6 +731,7 @@ body {
 .action-preview--done .action-preview__title::after { content: ' ✅'; }
 
 .action-preview--failed { border-color: var(--danger); }
+.action-preview--partial { border-color: var(--warning); }
 .action-preview--cancelled { opacity: 0.6; }
 
 /* Resources and admin settings */

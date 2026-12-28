@@ -195,13 +195,14 @@ class CalendarService:
         description: str = None,
         scope: str = "single",
         expected_etag: str = None,
+        expected_event: dict = None,
     ) -> dict:
         """Обновить экземпляр или всю серию в Google, затем локальный кэш."""
         if not self.google_client:
             raise ValueError("Google client not available")
         from .editing import update_google_event
         return update_google_event(
-            self, calendar_id, event_id, scope=scope, expected_etag=expected_etag,
+            self, calendar_id, event_id, scope=scope, expected_etag=expected_etag, expected_event=expected_event,
             title=title, start_time=start_time, end_time=end_time,
             location=location, description=description)
 

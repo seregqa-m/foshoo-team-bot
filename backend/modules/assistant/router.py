@@ -183,4 +183,6 @@ async def execute(request: ExecuteRequest, http_request: Request, db: Session = 
     except Exception as e:
         logger.error(f"execute failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-    return ExecuteResponse(success=bool(result.get("success")), result=result.get("result") or {}, message="Готово")
+    success = bool(result.get("success"))
+    return ExecuteResponse(success=success, result=result.get("result") or {},
+                           message="Готово" if success else "Не все события обновлены. Проверь результат по датам.")

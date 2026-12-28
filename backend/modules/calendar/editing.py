@@ -49,9 +49,21 @@ def editor_data(service, calendar_id, event_id, scope="single"):
     }
 
 
-def update_google_event(service, calendar_id, event_id, *, scope="single", expected_etag=None,
+def update_google_event(service, calendar_id, event_id, *, scope="single", expected_etag=None, expected_event=None,
                         title=None, start_time=None, end_time=None, location=None, description=None):
     row, current, _ = target_event(service, calendar_id, event_id, scope)
+    if expected_event is not None:
+        # Batch previews use the synchronized snapshot. Check the reviewed
+        # fields against Google, then the conditional patch guards the race.
+        actual = {
+            "id": current["id"], "title": current.get("summary", ""),
+            "all_day": "date" in current["start"],
+            "start_time": service._parse_dt(current["start"]).isoformat(),
+            "end_time": service._parse_dt(current["end"]).isoformat(),
+            "location": current.get("location", ""), "description": current.get("description", ""),
+        }
+        if current.get("recurrence") or any(actual[key] != value for key, value in expected_event.items()):
+            raise HTTPException(409, "Событие изменилось после подготовки карточки.")
     if expected_etag is not None and current["etag"] != expected_etag:
         raise HTTPException(409, "Событие изменили в Google Calendar. Откройте форму заново.")
     if scope == "series" and not expected_etag:

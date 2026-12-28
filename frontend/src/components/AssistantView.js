@@ -4,6 +4,25 @@ import CalendarLinksResult from './CalendarLinksResult';
 import { assistantApi, uploadAfisha } from '../api/client';
 
 const AFISHA_SITE_URL = 'https://foshoo-theatre.ru/afisha';
+const SHORT_CONFIRMATION = /^(да|давай|делай|газ|ок|ok|подтверждаю|выполняй)[.!\s]*$/i;
+
+function chatHistory(messages) {
+  return messages
+    .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
+    .map(m => ({ role: m.role, content: m.historyContent || m.content }));
+}
+
+function calendarResult({ updated, events }) {
+  const labels = {
+    updated: 'изменено',
+    conflict: 'пропущено, событие изменилось или недоступно',
+    failed: 'Google отклонил изменение',
+    uncertain: 'результат неизвестен, проверь в Google Календаре',
+  };
+  const summary = `Обновлено событий: ${updated} из ${events.length}.`;
+  if (updated === events.length) return summary;
+  return [summary, ...events.map(e => `${e.label} — ${labels[e.status] || labels.uncertain}`)].join('\n');
+}
 
 function useSessionId() {
   const [sid] = useState(() => {
@@ -109,6 +128,7 @@ function ActionPreviewCard({ preview, toolName, state, onConfirm, onCancel, onAf
         >
           {state === 'executing' ? 'Выполняю…'
             : state === 'done' ? 'Выполнено'
+            : state === 'partial' ? 'Выполнено частично'
             : state === 'failed' ? 'Ошибка'
             : state === 'cancelled' ? 'Отменено'
             : 'Выполнить'}
@@ -152,7 +172,7 @@ export default function AssistantView({ userId, username, active = true, canFina
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages.length]);
+  }, [messages]);
 
   // auto-grow textarea
   useEffect(() => {
@@ -166,11 +186,14 @@ export default function AssistantView({ userId, username, active = true, canFina
     const msg = (text ?? input).trim();
     if (!msg || sending) return;
     setInput('');
+    const last = messages[messages.length - 1];
+    if (last?.actionState === 'pending' && SHORT_CONFIRMATION.test(msg)) {
+      // Only the rendered card can confirm a write. Keep its original token.
+      setMessages(prev => prev.map(m => m === last ? { ...m, showHint: true } : m));
+      return;
+    }
     const userMsg = { role: 'user', content: msg };
-    // История для LLM — только текстовые роли, без action-preview штук
-    const historyForApi = messages
-      .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
-      .map(m => ({ role: m.role, content: m.content }));
+    const historyForApi = chatHistory(messages);
     setMessages(m => [...m, userMsg]);
     setSending(true);
     try {
@@ -208,22 +231,25 @@ export default function AssistantView({ userId, username, active = true, canFina
         userId,
         actionToken: target.pendingAction.action_token,
       });
-      const okText = res.success ? 'Готово ✅' : `Не получилось: ${res.message || ''}`;
-      setMessages(m => m.map((x, i) => (i === idx ? { ...x, actionState: res.success ? 'done' : 'failed' } : x)));
-      setMessages(m => [...m, { role: 'assistant', content: okText,
-        calendarLinks: res.success ? res.result?.calendar_links : null }]);
+      const batch = target.pendingAction.tool_name === 'update_events';
+      const okText = batch ? calendarResult(res.result)
+        : res.success ? 'Готово ✅' : `Не получилось: ${res.message || ''}`;
+      const preview = target.pendingAction.preview;
+      const resultMessage = {
+        role: 'assistant', content: okText,
+        historyContent: res.success
+          ? `[Выполнено: ${preview.title || 'действие'} — ${(preview.lines || []).join('; ')}]`
+          : null,
+        calendarLinks: res.success ? res.result?.calendar_links : null,
+      };
+      const actionState = res.success ? 'done' : batch && res.result.updated > 0 ? 'partial' : 'failed';
+      setMessages(m => m.map((x, i) => (i === idx ? { ...x, actionState } : x)));
+      setMessages(m => [...m, resultMessage]);
 
-      if (res.success) {
+      if (res.success && !batch && target.pendingAction.tool_name !== 'update_event') {
         // Автоматически продолжаем диалог — LLM предложит следующую операцию если она была.
         // Описываем что именно выполнено, чтобы LLM не повторила то же самое.
-        const preview = target.pendingAction?.preview || {};
-        const doneNote = `[Выполнено: ${preview.title || 'действие'} — ${(preview.lines || []).join('; ')}]`;
-        const historySnapshot = [
-          ...messages
-            .filter(m => (m.role === 'user' || m.role === 'assistant') && m.content)
-            .map(m => ({ role: m.role, content: m.content })),
-          { role: 'assistant', content: doneNote },
-        ];
+        const historySnapshot = chatHistory([...messages, resultMessage]);
         setSending(true);
         try {
           const followUp = await assistantApi.chat({
@@ -245,7 +271,9 @@ export default function AssistantView({ userId, username, active = true, canFina
         }
       }
     } catch (e) {
-      const detail = e.response?.data?.detail || 'Не удалось выполнить';
+      const detail = e.response?.data?.detail || (target.pendingAction.tool_name === 'update_events'
+        ? 'Нет ответа по изменениям. Проверь даты в Google Календаре перед повторным запросом.'
+        : 'Не удалось выполнить');
       setMessages(m => m.map((x, i) => (i === idx ? { ...x, actionState: 'failed' } : x)));
       setMessages(m => [...m, { role: 'assistant', content: detail, error: true }]);
     }
@@ -328,6 +356,13 @@ export default function AssistantView({ userId, username, active = true, canFina
                   </div>
                 )}
                 {m.calendarLinks && <CalendarLinksResult links={m.calendarLinks} />}
+                {m.showHint && m.actionState === 'pending' && (
+                  <div className="chat-bubble chat-bubble--assistant" role="status">
+                    {m.pendingAction.tool_name === 'upload_afisha'
+                      ? 'Выбери файл и нажми «Загрузить».'
+                      : 'Проверь данные и нажми «Выполнить». Сообщение само по себе ничего не меняет.'}
+                  </div>
+                )}
                 {m.pendingAction && (
                   <ActionPreviewCard
                     preview={m.pendingAction.preview}

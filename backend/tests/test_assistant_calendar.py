@@ -3,7 +3,9 @@ import json
 import os
 import unittest
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from fastapi import HTTPException
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -16,7 +18,9 @@ with patch.dict(os.environ, {"BOT_TOKEN": "123456:offline-test-token", "DATABASE
     from core.time import local_now
     from modules.assistant.context import build_context
     from modules.assistant.llm_client import LLMResponse, ToolCall
-    from modules.assistant.services import AssistantService, CALENDAR_NAMING, GROUP_DIRECT, SYSTEM_PROMPT_TEMPLATE
+    from modules.assistant.services import (
+        AssistantService, CALENDAR_NAMING, GROUP_DIRECT, SYSTEM_PROMPT_TEMPLATE, _decode_action_token,
+    )
     from modules.assistant.tools import get_tool
     from modules.calendar.models import CalendarEvent, CalendarWatchDelivery, CalendarWatchState
     from modules.theater.models import TheaterShow, TheaterShowAlias
@@ -205,3 +209,173 @@ class AssistantCalendarTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(message.text), {
             "title": "УРОД", "event_type": "performance", "show_name": "Урод", "naming_problem": None,
         })
+
+    def rehearsal(self, day, title="Микрополь [Реп]", **kwargs):
+        event = self.event(title, timedelta(days=day), google_event_id=f"google-{day}", **kwargs)
+        event.start_time = event.start_time.replace(hour=19, minute=0, second=0, microsecond=0)
+        event.end_time = event.start_time + timedelta(hours=4)
+        return event
+
+    def google(self, events):
+        google = MagicMock()
+        originals = {event.google_event_id: {
+            "id": event.google_event_id, "summary": event.title, "etag": '"version"',
+            "start": {"dateTime": event.start_time.isoformat()},
+            "end": {"dateTime": event.end_time.isoformat()}, "recurringEventId": "parent",
+        } for event in events}
+        google.get_event.side_effect = lambda calendar, key: originals[key]
+        google.patch_event.side_effect = lambda calendar, key, data, etag: {**originals[key], **data}
+        return google, originals
+
+    async def test_phantom_confirmation_retries_for_all_five_and_executes_frozen_dates_once(self):
+        events = [self.rehearsal(i) for i in (1, 2, 3, 5)]
+        events.append(self.rehearsal(40, "Репетиция [Старое имя]"))
+        self.rehearsal(-1)
+        self.rehearsal(6, is_cancelled=True)
+        self.rehearsal(7, "Микрополь [Спект]")
+        self.rehearsal(8, "Урод [Реп]")
+        self.rehearsal(9, "Микрополь и Урод [Реп]")
+        self.db.commit()
+        google, _ = self.google(events)
+        model = AsyncMock()
+        model.chat.side_effect = [
+            LLMResponse(tool_calls=[ToolCall("read", "get_events_in_range", {
+                "from_date": events[0].start_time.date().isoformat(),
+                "to_date": events[-1].start_time.date().isoformat(),
+            })]),
+            LLMResponse(text="Подтверди, пожалуйста, выполнение 5 обновлений ⤵️.", input_tokens=20),
+            LLMResponse(input_tokens=10, tool_calls=[ToolCall("move", "update_events", {
+                "show_name": "Микрополь", "event_type": "rehearsal", "shift_minutes": 30,
+            })]),
+        ]
+        service = AssistantService(self.db, model)
+        with patch("modules.assistant.tools._google_client", return_value=google) as client:
+            result = await service.chat(user_id=42, is_admin=True,
+                                        message="Сдвинь все репетиции Микрополя на полчаса позже")
+            client.assert_not_called()
+            self.assertEqual(model.chat.await_count, 3)
+            self.assertEqual(result.input_tokens, 30)
+            self.assertEqual(result.pending_action.tool_name, "update_events")
+            lines = result.pending_action.preview["lines"]
+            self.assertEqual(len(lines), 5)
+            for event, line in zip(events, lines):
+                self.assertIn(event.start_time.strftime("%d.%m.%Y"), line)
+                self.assertIn("19:00–23:00 → 19:30–23:30", line)
+            token = result.pending_action.action_token
+            self.assertEqual([p["event_id"] for p in _decode_action_token(token)["args"]["plans"]],
+                             [ev.id for ev in events])
+            new = self.rehearsal(44)
+            self.db.commit()
+            with self.assertRaises(HTTPException):
+                await service.execute_pending(user_id=42, action_token=token, is_admin=False)
+            with self.assertRaises(ValueError):
+                await service.execute_pending(user_id=43, action_token=token, is_admin=True)
+            google.patch_event.assert_not_called()
+            response = await service.execute_pending(user_id=42, action_token=token, is_admin=True)
+            self.assertTrue(response["success"])
+            self.assertEqual(response["result"]["updated"], 5)
+            self.assertEqual(response, await service.execute_pending(user_id=42, action_token=token, is_admin=True))
+        self.assertEqual(google.patch_event.call_count, 5)
+        for event, call in zip(events, google.patch_event.call_args_list):
+            self.assertEqual(call.args[1], event.google_event_id)
+            self.assertEqual(call.args[3], '"version"')
+            self.assertEqual(set(call.args[2]), {"start", "end"})
+            self.assertEqual(event.start_time.minute, 30)
+            self.assertEqual(event.end_time.minute, 30)
+        self.assertEqual(new.start_time.minute, 0)
+
+    async def test_multiple_calls_have_one_preview_and_partial_result_is_never_replayed(self):
+        events = [self.rehearsal(i) for i in (1, 2, 3, 4)]
+        self.db.commit()
+        google, remote = self.google(events)
+        remote["google-2"]["summary"] = "Изменили после синхронизации"
+        def save(calendar, key, data, etag):
+            if key == "google-3":
+                raise TimeoutError
+            return {**remote[key], **data}
+        google.patch_event.side_effect = save
+        model = AsyncMock()
+        model.chat.return_value = LLMResponse(tool_calls=[
+            ToolCall(str(e.id), "update_event", {"event_id": e.id, "location": "Зал"}) for e in events])
+        service = AssistantService(self.db, model)
+        result = await service.chat(user_id=42, is_admin=True, message="Перенеси четыре репетиции в зал")
+        self.assertEqual(len(result.pending_action.preview["lines"]), 4)
+        token = result.pending_action.action_token
+        with patch("modules.assistant.tools._google_client", return_value=google):
+            response = await service.execute_pending(user_id=42, action_token=token, is_admin=True)
+            self.assertEqual(response, await service.execute_pending(user_id=42, action_token=token, is_admin=True))
+        self.assertFalse(response["success"])
+        self.assertEqual(response["result"]["updated"], 2)
+        self.assertEqual([item["status"] for item in response["result"]["events"]],
+                         ["updated", "conflict", "uncertain", "updated"])
+        self.assertEqual([c.args[1] for c in google.patch_event.call_args_list], ["google-1", "google-3", "google-4"])
+
+    async def test_batch_is_admin_only_and_single_call_for_all_is_replanned(self):
+        first = self.rehearsal(1)
+        second = self.rehearsal(2)
+        self.rehearsal(3)
+        self.db.commit()
+        model = AsyncMock()
+        single = ToolCall("one", "update_event", {"event_id": first.id, "location": "Зал"})
+        batch = ToolCall("all", "update_events", {
+            "show_name": "Микрополь", "event_type": "rehearsal", "location": "Зал",
+            "to_date": second.start_time.date().isoformat(),
+        })
+        model.chat.side_effect = [LLMResponse(tool_calls=[c]) for c in (batch, single, batch)]
+        service = AssistantService(self.db, model)
+        denied = await service.chat(user_id=42, can_finance=True, message="Меняй")
+        self.assertIsNone(denied.pending_action)
+        self.assertNotIn("update_events", [s["function"]["name"] for s in model.chat.await_args.kwargs["tools"]])
+        result = await service.chat(user_id=42, is_admin=True, message="Перенеси все репетиции до послезавтра в зал")
+        self.assertEqual(result.pending_action.tool_name, "update_events")
+        self.assertEqual(len(result.pending_action.preview["lines"]), 2)
+
+    def test_batch_clocks_keep_dates_and_shift_displays_midnight_crossing(self):
+        events = [self.rehearsal(1), self.rehearsal(2)]
+        self.db.commit()
+        tool = get_tool("update_events")
+        selection = {"show_name": "Старое имя", "event_type": "rehearsal"}
+        prepared = tool.prepare(self.db, {**selection, "start_time": "19:30", "end_time": "23:30"}, {})
+        for event, plan in zip(events, prepared["plans"]):
+            self.assertEqual(plan["patch"]["start_time"], event.start_time.replace(minute=30).isoformat())
+            self.assertEqual(plan["patch"]["end_time"], event.end_time.replace(minute=30).isoformat())
+        later = tool.prepare(self.db, {**selection, "shift_minutes": 90}, {})
+        for event, line in zip(events, tool.preview_builder(later)["lines"]):
+            tomorrow = event.start_time + timedelta(days=1)
+            self.assertIn(f"20:30–{tomorrow:%d.%m.%Y} 00:30", line)
+
+    def test_batch_rejects_duplicate_ids_unknown_fields_and_invalid_changes(self):
+        first = self.rehearsal(1)
+        self.db.commit()
+        tool = get_tool("update_events")
+        item = {"event_id": first.id, "location": "Зал"}
+        for args in ({"updates": [item, item]}, {"updates": [{**item, "scope": "series"}]},
+                     {"updates": [{**item, "start_time": "23:30"}]}, {"plans": [item]},
+                     {"updates": [{**item, "start_time": "18:00", "shift_minutes": 30}]},
+                     {"show_name": "Микро", "event_type": "rehearsal", "shift_minutes": 15}):
+            with self.subTest(args=args), self.assertRaises(HTTPException):
+                tool.prepare(self.db, args, {})
+
+    async def test_old_phantom_card_cannot_loop_on_short_confirmation(self):
+        model = AsyncMock()
+        phantom = "Жми “Выполнить” в карточке выше 👇."
+        model.chat.return_value = LLMResponse(text=phantom)
+        history = [{"role": "user", "content": "Перенеси репетиции"},
+                   {"role": "assistant", "content": "Подтверди выполнение 5 обновлений."},
+                   {"role": "user", "content": "газ"}, {"role": "assistant", "content": phantom}]
+        result = await AssistantService(self.db, model).chat(
+            user_id=42, is_admin=True, message="делай", history=history)
+        self.assertEqual(model.chat.await_count, 2)
+        self.assertIsNone(result.pending_action)
+        self.assertIn("Ничего не изменилось", result.reply)
+        self.assertNotIn("Выполнить", result.reply)
+
+    async def test_clarifying_date_does_not_trigger_a_write_retry(self):
+        model = AsyncMock()
+        text = "Подтверди дату репетиции, пожалуйста."
+        model.chat.return_value = LLMResponse(text=text)
+        result = await AssistantService(self.db, model).chat(
+            user_id=42, is_admin=True, message="Перенеси репетицию")
+        model.chat.assert_awaited_once()
+        self.assertEqual(result.reply, text)
+        self.assertIsNone(result.pending_action)
